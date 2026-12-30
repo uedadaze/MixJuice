@@ -186,6 +186,29 @@ String recipe(ButtonDocument doc) {
   return out.toString();
 }
 
+List<num> hudTimes(
+    HudSettings d, String title, List<HudInput> seq, num length) {
+  final times = <num>{
+    ...seq.map((v) => v.ms),
+    length,
+    if (title == '連続被弾と回復') ...[300, 600, 800]
+  };
+  for (final v in seq) {
+    if (v.source == 'hp') {
+      final start = v.ms + (v.value < 0 ? d.hp['delayMs'] as int : 0);
+      times.addAll([
+        start,
+        start + d.hp['followMs'] / 2,
+        start + (d.hp['followMs'] as int)
+      ]);
+    } else {
+      times.addAll(
+          [v.ms + d.score['countMs'] / 2, v.ms + (d.score['countMs'] as int)]);
+    }
+  }
+  return times.toList()..sort();
+}
+
 String hudChecks(HudSettings d) {
   final out = StringBuffer();
   for (final entry in scenarios.entries) {
@@ -197,32 +220,13 @@ String hudChecks(HudSettings d) {
     out.writeln('| ms | 操作 | HP | 背面 | 目標 | 補間値 | 表示文字列 | 倍率 % | 発火イベント |');
     out.writeln('|---:|---|---:|---:|---:|---:|---|---:|---|');
     final sim = HudSimulation(d);
-    final times = <num>{
-      ...seq.map((v) => v.ms),
-      length,
-      if (entry.key == '連続被弾と回復') ...[300, 600, 800]
-    };
-    for (final v in seq) {
-      if (v.source == 'hp') {
-        final start = v.ms + (v.value < 0 ? d.hp['delayMs'] as int : 0);
-        times.addAll([
-          start,
-          start + d.hp['followMs'] / 2,
-          start + (d.hp['followMs'] as int)
-        ]);
-      } else {
-        times.addAll([
-          v.ms + d.score['countMs'] / 2,
-          v.ms + (d.score['countMs'] as int)
-        ]);
-      }
-    }
+    final times = hudTimes(d, entry.key, seq, length);
     void row(num t, String input, String events) {
       out.writeln(
           '| ${_number(t)} | $input | ${sim.hp} | ${_number(sim.back(t))} | ${sim.score} | ${_number(sim.displayed(t))} | ${sim.text(t)} | ${_number(sim.peak(t))} | $events |');
     }
 
-    for (final t in times.toList()..sort()) {
+    for (final t in times) {
       final inputs = seq.where((i) => i.ms == t);
       if (inputs.isEmpty) row(t, '観測', '—');
       for (final i in inputs) {

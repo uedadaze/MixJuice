@@ -268,6 +268,58 @@ void main() {
     expect(io.clipboard, contains('"flash",0,'));
     expect(store.backup.existsSync(), false);
   });
+  testWidgets('Web export snapshot, retry and independent Unity name',
+      (t) async {
+    await start(t);
+    await output(t);
+    await tap(t, find.text('Web'));
+    await t.enterText(find.byType(TextFormField), '3');
+    await t.pumpAndSettle();
+    expect(
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'ファイルに保存'))
+            .onPressed,
+        isNull);
+    await t.enterText(find.byType(TextFormField), 'Local');
+    await t.pumpAndSettle();
+    await tap(t, find.text('全文コピー'));
+    expect(io.clipboard, startsWith('<!doctype html>'));
+    expect(io.clipboard, contains('"startMs":80'));
+    io.cancel = true;
+    await tap(t, find.text('ファイルに保存'));
+    expect(find.text('ファイルに保存しました'), findsNothing);
+    io.cancel = false;
+    io.fail = true;
+    await tap(t, find.text('ファイルに保存'));
+    expect(find.textContaining('保存に失敗'), findsOneWidget);
+    io.fail = false;
+    for (final (label, ext) in [
+      ('試遊HTML', 'html'),
+      ('組み込みJS', 'js'),
+      ('導入手順', 'setup.md')
+    ]) {
+      await tap(t, find.text(label));
+      await tap(t, find.text('全文コピー'));
+      await tap(t, find.text('ファイルに保存'));
+      expect(io.filename, 'MJLocal.$ext');
+      expect(io.text, io.clipboard);
+      expect(io.text, contains('MJLocal'));
+    }
+    await tap(t, find.text('Unity C#'));
+    await tap(t, find.text('ファイルに保存'));
+    expect(io.filename, startsWith('MJButton'));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('即時 *'), findsOneWidget);
+    await tap(t, find.text('保存一覧'));
+    await tap(t, find.byTooltip('即時の操作'));
+    await tap(t, find.text('この案を出力'));
+    await tap(t, find.text('Web'));
+    await tap(t, find.text('組み込みJS'));
+    await tap(t, find.text('全文コピー'));
+    expect(io.clipboard, isNot(contains('"startMs":80')));
+    expect(store.backup.existsSync(), false);
+  });
   for (final size in [const Size(320, 568), const Size(390, 844)]) {
     for (final scale in [1.0, 1.3]) {
       testWidgets('export and add $size text $scale', (t) async {
@@ -315,6 +367,29 @@ void main() {
           expect(find.text('ファイルに保存').hitTestable(), findsOneWidget);
           await tap(t, find.text('ファイルに保存'));
           expect(io.filename, endsWith(label == '導入手順' ? '.setup.md' : '.cs'));
+          scroll.position.jumpTo(0);
+          await t.pumpAndSettle();
+        }
+        if (find.text('Web').hitTestable().evaluate().isEmpty) {
+          await t.drag(
+              find.descendant(
+                  of: find.byType(ExportPage), matching: find.byType(ListView)),
+              const Offset(-180, 0));
+          await t.pumpAndSettle();
+        }
+        await tap(t, find.text('Web'));
+        for (final label in ['試遊HTML', '組み込みJS', '導入手順']) {
+          await tap(t, find.text(label));
+          final scroll = t.state<ScrollableState>(find
+              .descendant(
+                  of: find.byType(SingleChildScrollView),
+                  matching: find.byType(Scrollable))
+              .first);
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pumpAndSettle();
+          expect(scroll.position.extentAfter, 0);
+          expect(find.text('ファイルに保存').hitTestable(), findsOneWidget);
+          expect(find.text('全文コピー').hitTestable(), findsOneWidget);
           scroll.position.jumpTo(0);
           await t.pumpAndSettle();
         }

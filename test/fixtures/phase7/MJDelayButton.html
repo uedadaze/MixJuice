@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MixJuice ｜ オフライン試遊</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111828;color:#edf3ff;font:15px/1.55 system-ui,sans-serif}
+main{max-width:800px;margin:auto;padding:clamp(12px,4vw,32px)}
+header,.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{color:#77e3c6;letter-spacing:.12em;font-size:12px;font-weight:700}
+h1{margin:4px 0 18px;font-size:26px;overflow-wrap:anywhere}
+h2{margin:0 0 10px;font-size:18px}
+section{background:#1c263c;border:1px solid #354160;padding:14px;border-radius:18px;margin:14px 0}
+#stage{border-radius:18px;overflow:hidden;padding:44px 0;display:grid;align-items:center;min-height:196px}
+button,select,input{font:inherit;color:inherit;background:#2d3b58;border:1px solid #516382;border-radius:10px;min-height:44px;padding:8px 12px;max-width:100%}
+button{cursor:pointer}button:hover{background:#3e5276}
+#play,#manualMode{background:#94efd2;color:#102739;border:0;font-weight:700}
+input{accent-color:#84f1cc;vertical-align:middle}input[type=range]{width:100%;padding:0;margin:0}
+input[type=number]{width:108px}label{display:inline-flex;gap:6px;align-items:center}
+output{display:block;color:#94efd2;margin-top:10px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+p,summary{color:#bed0eb;font-size:14px}summary{cursor:pointer}table{width:100%;border-collapse:collapse;font:13px/1.55 ui-monospace,monospace}
+th,td{padding:7px;text-align:left;white-space:nowrap;border-bottom:1px solid #354160}tr.active{background:#354160}
+[hidden]{display:none!important}
+</style>
+<main>
+<header>MIXJUICE　/　オフライン試遊</header>
+<h1 id="title"></h1>
+<div id="stage"><div id="manual"></div><div id="review" hidden></div></div>
+<output id="status"></output>
+<section><h2>手動操作</h2>
+<div class="controls"><button id="manualMode">手動に戻る</button><label><input id="effects" type="checkbox" checked>演出</label>
+<button id="reset">リセット</button></div>
+<div id="actions" class="controls"></div></section>
+<section><h2>確認再生</h2>
+<p id="note"></p>
+<div class="controls"><select id="scenario" aria-label="入力例"></select><select id="rate" aria-label="速度"><option value="1">等速</option><option value=".25">0.25倍速</option></select></div>
+<input id="seek" type="range" step="1" aria-label="再生位置">
+<div class="controls"><button id="play">再生</button><button id="pause">一時停止</button><button id="first">先頭へ</button>
+<label><input id="time" type="number" step="1" value="0">ms</label></div>
+<output id="current"></output>
+</section>
+<section><h2>3環境の確認表</h2>
+<p>Flutter の計算値と JS の実測値を比較します。Unity未測定。差は全属性の最大絶対誤差です。</p>
+<output id="result"></output>
+<div style="overflow:auto;max-height:420px"><table><thead><tr><th>ms</th><th>操作順</th><th>期待値</th><th>実測値</th><th>差</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="legend"></p></section>
+</main>
+<script>
+(function(){
+'use strict';
+const name="MJDelayButton";
+const design={"appearance":{"width":176,"height":64,"radius":16,"fill":"#FFD166","text":"#182035","background":"#172036","borderWidth":0,"borderColor":"#FFFFFF","gloss":false,"glossOpacity":25,"glossHeight":35,"shadow":false,"shadowColor":"#000000","shadowOpacity":15,"shadowX":0,"shadowY":8,"shadowBlur":8,"shadowRestPercent":25},"ignore":false,"rows":[{"source":"","element":"button","event":"press","keys":["scaleX"],"startMs":0,"durationMs":60,"from":"current","to":108,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"press","keys":["scaleY"],"startMs":0,"durationMs":60,"from":"current","to":82,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"press","keys":["depth"],"startMs":0,"durationMs":60,"from":"current","to":100,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"release","keys":["scaleX","scaleY"],"startMs":0,"durationMs":90,"from":"current","to":110,"curve":"easeOutCubic","color":"#FFFFFF"},{"source":"","element":"button","event":"release","keys":["scaleX","scaleY"],"startMs":90,"durationMs":150,"from":"current","to":100,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"release","keys":["depth"],"startMs":0,"durationMs":90,"from":"current","to":0,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"cancel","keys":["scaleX","scaleY"],"startMs":0,"durationMs":90,"from":"current","to":100,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"cancel","keys":["depth"],"startMs":0,"durationMs":90,"from":"current","to":0,"curve":"easeOutQuad","color":"#FFFFFF"},{"source":"","element":"button","event":"click","keys":["flash"],"startMs":80,"durationMs":120,"from":60,"to":0,"curve":"linear","color":"#FFFFFF"}]};
+const {appearance:a, hp:H, score:S, rows} = design;
+const keys = ['scaleX','scaleY','x','y','rotation','opacity','fill','flash','depth'];
+const elements = H ? ['panel','hpLabel','hpValue','gauge','scoreLabel','scoreValue'] : ['button'];
+const clamp = (v,max) => Math.min(max,Math.max(0,v));
+function ease(curve,u) {
+  const x=u-1;
+  switch(curve) {
+    case 'linear': return u;
+    case 'easeOutQuad': return 1-x*x;
+    case 'easeOutCubic': return 1+x*x*x;
+    case 'easeOutBack': return 1+2.70158*x*x*x+1.70158*x*x;
+    default: throw Error(curve);
+  }
+}
+function tween(from,to,start=0,duration=0,curve='linear',key='',color='#FFFFFF') {
+  const end=start+duration;
+  return {start,end,to,color,at(t) {
+    if(t>=end) return to;
+    if(t<start) return from;
+    const f=ease(curve,(t-start)/duration);
+    const mix=(x,y)=>x+(y-x)*f;
+    if(key==='fill') return '#'+[1,3,5].map(i=>{
+      const channel=s=>parseInt(s.slice(i,i+2),16);
+      return clamp(Math.round(mix(channel(from),channel(to))),255).toString(16).padStart(2,'0');
+    }).join('').toUpperCase();
+    const n=mix(from,to);
+    if(key.startsWith('scale')) return Math.max(0,n);
+    return ['flash','depth','opacity'].includes(key)?clamp(n,100):n;
+  }};
+}
+function model() {
+  let hp,score,back,count,rise,settle,last,pressed,effects=true,confirmed=0;
+  const tracks=new Map();
+  const low=()=>H && hp*100<=H.maxHp*H.lowPercent;
+  const fixed=n=>tween(n,n);
+  const peak=t=>t<settle.start?rise.at(t):settle.at(t);
+  const rear=t=>Math.max(hp,Math.min(H.maxHp,back.at(t)));
+  function stop() {
+    tracks.clear();
+    pressed=false;
+    last=[];
+    if(H) {
+      back=fixed(hp);
+      count=fixed(score);
+      rise=settle=fixed(100);
+    }
+  }
+  function reset() {
+    hp=H?.initialHp;
+    score=S?.initialScore;
+    confirmed=0;
+    stop();
+  }
+  reset();
+  function idle(id) {
+    const fill=!H?a.fill:id==='gauge'?a.gauge[low()?'danger':'front']:a[id].color;
+    return {scaleX:100,scaleY:100,x:0,y:0,rotation:0,opacity:100,fill,flash:0,depth:0,color:'#FFFFFF'};
+  }
+  function frame(id,t) {
+    const out=idle(id);
+    for(const key of keys) {
+      const parts=tracks.get(id+'.'+key);
+      if(!parts || (H && t>=parts.at(-1).end)) continue;
+      for(let i=parts.length-1;i>=0;i--) {
+        const p=parts[i];
+        if(t<p.start) continue;
+        out[key]=p.at(t);
+        if(key==='flash') out.color=p.color;
+        break;
+      }
+    }
+    return out;
+  }
+  function frames(t) {
+    return Object.fromEntries(elements.map(id=>[id,frame(id,t)]));
+  }
+  function start(t,source,events,before) {
+    if(!effects) return;
+    for(const id of elements) {
+      const base=idle(id), initial=before[id];
+      for(const key of keys) {
+        // Later rows win ties. Click and threshold crossings are processed last.
+        const winners=new Map();
+        for(const e of events) for(const row of rows) {
+          if(row.source===source && row.event===e && row.element===id && row.keys.includes(key))
+            winners.set(row.startMs,row);
+        }
+        if(H && !winners.size) continue;
+        const parts=[tween(initial[key],initial[key],t,0,'linear',key,initial.color)];
+        for(const ms of [...winners.keys()].sort((x,y)=>x-y)) {
+          const c=winners.get(ms);
+          const from=c.from==='current'?parts.at(-1).at(t+ms):c.from;
+          parts.push(tween(from,c.to==='base'?base[key]:c.to,t+ms,c.durationMs,c.curve,key,c.color));
+        }
+        const tail=parts.at(-1);
+        if((events[0]!=='press'||!winners.size) && tail.to!==base[key])
+          parts.push(tween(tail.to,base[key],tail.end,90,'easeOutQuad',key,tail.color));
+        tracks.set(id+'.'+key,parts);
+      }
+    }
+  }
+  function end() {
+    let n=H?Math.max(back.end,count.end,settle.end):0;
+    for(const parts of tracks.values()) n=Math.max(n,parts.at(-1).end);
+    return n;
+  }
+  function down(t) {
+    if(pressed || (design.ignore && tracks.size && t<end())) return false;
+    if(t>=end()) tracks.clear();
+    pressed=true;
+    start(t,'',['press'],frames(t));
+    return true;
+  }
+  function up(t,inside) {
+    if(!pressed) return false;
+    pressed=false;
+    start(t,'',inside?['release','click']:['cancel'],frames(t));
+    if(inside) confirmed++;
+    return inside;
+  }
+  function change(t,source,n,absolute=false,active=true) {
+    if(!Number.isSafeInteger(n)) throw TypeError('安全な整数を指定してください');
+    const health=source==='hp', old=health?hp:score;
+    const next=clamp(absolute?n:old+n,health?H.maxHp:999999999);
+    if(next===old) return;
+    const high=()=>health?!low():score>=S.threshold;
+    const prior=high(), before=frames(t), increase=next>old;
+    if(health) {
+      const from=Math.max(rear(t),next);
+      hp=next;
+      back=increase && (H.recovery==='snap'||from===hp)?fixed(hp):
+        tween(from,hp,t+(increase?0:H.delayMs),H.followMs,H.followCurve);
+    } else {
+      const current=peak(t);
+      score=next;
+      count=tween(count.at(t),score,t,S.countMs,S.countCurve);
+      rise=tween(current,increase?S.peakPercent:current,t,increase?S.riseMs:0,'easeOutCubic');
+      settle=tween(rise.to,100,rise.end,S.settleMs,'easeOutQuad');
+    }
+    const events=[increase?'increase':'decrease'];
+    if(prior!==high()) events.push(high()?'crossUp':'crossDown');
+    if(!active || !effects) stop();
+    if(!active) return;
+    last=events.map(e=>source+'.'+e);
+    start(t,source,events,before);
+  }
+  function state(t) {
+    if(!H) return {...frame('button',t),confirmed};
+    const displayed=count.at(t);
+    let text=String(Math[S.rounding==='nearest'?'round':S.rounding](displayed));
+    if(S.grouping) text=text.replace(/\d(?=(\d{3})+$)/g,'$&,');
+    return {hp,maxHp:H.maxHp,low:low(),back:rear(t),score,displayed,text,peak:peak(t),last:[...last],frames:frames(t)};
+  }
+  return {down,up,change,reset,stop,state,end,enable(v){
+    effects=v;
+    if(!v) {
+      const held=pressed;
+      stop();
+      pressed=held;
+    }
+  }};
+}
+function replay(inputs,t) {
+  const m=model();
+  for(const [ms,event,n] of inputs) {
+    if(ms>t) break;
+    if(H) m.change(ms,event,n);
+    else if(event==='press') m.down(ms);
+    else m.up(ms,event==='release');
+  }
+  return m;
+}
+
+function node(parent,tag,css='',text='') {
+  const el=document.createElement(tag);
+  el.style.cssText=css;
+  el.textContent=text;
+  parent.append(el);
+  return el;
+}
+function view(host) {
+  if(!(host instanceof HTMLElement)) throw TypeError('ホスト要素が必要です');
+  if(host.querySelector(':scope > [data-mixjuice]')) throw Error('このホストは設置済みです');
+  const root=node(host,'div','display:block;max-width:100%;');
+  root.dataset.mixjuice=name;
+  const shadow=root.attachShadow({mode:'open'});
+  const stage=node(shadow,'div','all:initial;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-items:center;overflow:visible;font:14px/1.2 system-ui,sans-serif;background:'+a.background);
+  const width=H?a.panel.width:a.width;
+  const hit=node(stage,H?'div':'button','box-sizing:border-box;position:relative;display:block;border:0;padding:0;background:none;width:'+width+'px;transform-origin:center;');
+  const layers={};
+  function layer(id,parent,css,text) {
+    const el=node(parent,'div','position:relative;box-sizing:border-box;pointer-events:none;'+css,text);
+    const flash=node(el,'div','position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2');
+    layers[id]={el,flash};
+    return el;
+  }
+  const full='position:absolute;inset:0;';
+  const border=p=>'border-radius:'+p.radius+'px;box-shadow:inset 0 0 0 '+p.borderWidth+'px '+p.borderColor+';';
+  let front,back,low;
+  if(!H) {
+    hit.type='button';
+    hit.style.cssText+='height:'+a.height+'px;min-width:48px;min-height:48px;touch-action:manipulation;cursor:pointer;';
+    const el=layer('button',hit,full+'border-radius:'+a.radius+'px;overflow:hidden;display:grid;place-items:center;');
+    if(a.gloss) node(el,'div',full+'margin:'+a.borderWidth+'px;height:'+a.glossHeight+'%;background:linear-gradient(#fff,transparent);opacity:'+a.glossOpacity/100);
+    if(a.borderWidth) node(el,'div',full+border(a));
+    node(el,'span','position:relative;font:bold 20px system-ui;color:'+a.text,'決定');
+  } else {
+    const p=a.panel,g=a.gauge;
+    hit.style.padding=p.padding+'px';
+    if(p.visible) layer('panel',hit,full+border(p));
+    function line(prefix) {
+      const row=node(hit,'div','display:flex;align-items:center;justify-content:space-between;gap:4px;');
+      for(const part of ['Label','Value']) {
+        const id=prefix+part, item=a[id];
+        if(!item.visible) continue;
+        const box=layer(id,row,'min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;font-variant-numeric:tabular-nums;font-size:'+item.size+'px;font-weight:'+(item.bold?700:400));
+        layers[id].text=node(box,'span','',item.text);
+        if(part==='Value') box.style.marginLeft='auto';
+        if(id==='scoreValue') {
+          box.style.paddingBlock=(S.peakPercent/100-1)*item.size*.6+'px';
+          box.style.marginInlineEnd=(S.peakPercent-100)/2+'%';
+        }
+      }
+    }
+    line('hp');
+    if(g.visible||a.hpLabel.visible||a.hpValue.visible)
+      low=node(hit,'strong','position:relative;background:#111;color:white','低HP');
+    if(g.visible) {
+      const bar=layer('gauge',hit,'margin:8px 0;height:'+g.height+'px;border-radius:'+g.radius+'px;overflow:hidden;background:'+g.empty);
+      back=node(bar,'div',full+'background:'+g.back);
+      front=node(bar,'div',full);
+    }
+    line('score');
+  }
+  function resize() {
+    const scale=Math.min(1,stage.clientWidth/width);
+    hit.style.transform='scale('+scale+')';
+  }
+  const observer=new ResizeObserver(resize);
+  observer.observe(stage);
+  resize();
+  function draw(s) {
+    for(const [id,l] of Object.entries(layers)) {
+      const f=H?s.frames[id]:s;
+      const k=id==='scoreValue'?s.peak/100:1;
+      const style=l.el.style;
+      style.transform='translate('+f.x+'px,'+f.y+'px) rotate('+f.rotation+'deg) scale('+f.scaleX*k/100+','+f.scaleY*k/100+')';
+      style.opacity=f.opacity/100;
+      l.flash.style.background=f.color;
+      l.flash.style.opacity=f.flash/100;
+      if(!H) {
+        style.background=f.fill;
+        if(a.shadow) {
+          const d=1-f.depth/100*(1-a.shadowRestPercent/100);
+          style.boxShadow=a.shadowX*d+'px '+a.shadowY*d+'px '+a.shadowBlur*d+'px '+a.shadowColor+Math.round(a.shadowOpacity*255/100).toString(16).padStart(2,'0');
+        }
+      } else if(id==='panel') style.background=f.fill;
+      else if(id==='gauge') {
+        front.style.background=f.fill;
+        front.style.width=s.hp*100/s.maxHp+'%';
+        back.style.width=s.back*100/s.maxHp+'%';
+      } else {
+        style.color=f.fill;
+        if(id==='hpValue') l.text.textContent=s.hp+' / '+s.maxHp;
+        if(id==='scoreValue') l.text.textContent=s.text;
+      }
+    }
+    if(low) low.hidden=!s.low;
+  }
+  return {root,hit,draw,destroy(){observer.disconnect(); root.remove();}};
+}
+
+function mount(host,options={}) {
+  const {onConfirmed}=options;
+  if(onConfirmed!==undefined && typeof onConfirmed!=='function') throw TypeError('onConfirmed は関数です');
+  const v=view(host), b=v.hit, m=model();
+  const controller=new AbortController();
+  const listen=(el,key,fn)=>el.addEventListener(key,fn,{signal:controller.signal});
+  let pointer=null, raf=null, visible=true, dead=false, suspended=document.hidden;
+  const active=()=>visible&&!dead&&!suspended;
+  const now=()=>performance.now();
+  function cancelFrame() {
+    if(raf!==null) cancelAnimationFrame(raf);
+    raf=null;
+  }
+  function draw(t) {
+    if(dead) return;
+    v.draw(m.state(t));
+    if(active() && t<m.end()) {
+      if(raf===null) raf=requestAnimationFrame(()=>{raf=null; draw(now());});
+    } else cancelFrame();
+  }
+  function release() {
+    const id=pointer;
+    pointer=null;
+    if(id!==null && b.hasPointerCapture(id)) b.releasePointerCapture(id);
+  }
+  function stop() {
+    release();
+    m.stop();
+    draw(now());
+  }
+  function suspend() { suspended=true; stop(); }
+  function resume() { suspended=document.hidden; }
+  listen(window,'blur',stop);
+  listen(window,'pagehide',suspend);
+  listen(window,'pageshow',resume);
+  listen(document,'visibilitychange',()=>document.hidden?suspend():resume());
+  const guarded=fn=>(...args)=>{ if(!dead) return fn(...args); };
+  function flag(x) { if(typeof x!=='boolean') throw TypeError('true または false を指定してください'); }
+  const api={
+    getState:guarded(()=>m.state(now())),
+    setVisible:guarded(value=>{
+      flag(value);
+      visible=value;
+      v.root.style.display=value?'block':'none';
+      if(!value) stop(); else draw(now());
+    }),
+    setEffectsEnabled:guarded(value=>{ flag(value); m.enable(value); draw(now()); }),
+    destroy:guarded(()=>{
+      dead=true;
+      controller.abort();
+      release();
+      cancelFrame();
+      v.destroy();
+    })
+  };
+  if(H) {
+    const update=(source,absolute)=>guarded(n=>{
+      const t=now();
+      m.change(t,source,n,absolute,active());
+      draw(t);
+    });
+    Object.assign(api,{
+      changeHp:update('hp',false),setHp:update('hp',true),
+      addScore:update('score',false),setScore:update('score',true),
+      resetHud:guarded(()=>{m.reset(); draw(now());})
+    });
+  } else {
+    const inside=e=>{
+      const r=b.getBoundingClientRect();
+      return e.clientX>=r.left && e.clientX<r.right && e.clientY>=r.top && e.clientY<r.bottom;
+    };
+    function finish(t,ok) {
+      release();
+      const confirmed=m.up(t,ok);
+      draw(t);
+      if(confirmed) onConfirmed?.();
+    }
+    api.confirm=guarded(()=>{
+      const t=now();
+      if(active() && pointer===null && m.down(t)) finish(t,true);
+    });
+    api.cancelPress=guarded(()=>finish(now(),false));
+    api.resetVisual=guarded(()=>{release(); m.reset(); draw(now());});
+    listen(b,'pointerdown',e=>{
+      if(!active() || e.button!==0 || e.isPrimary===false || pointer!==null || !inside(e)) return;
+      const t=now();
+      if(!m.down(t)) return;
+      pointer=e.pointerId;
+      try { b.setPointerCapture(pointer); } catch { stop(); return; }
+      draw(t);
+    });
+    listen(b,'pointerup',e=>{ if(e.pointerId===pointer) finish(now(),inside(e)); });
+    for(const type of ['pointercancel','lostpointercapture'])
+      listen(b,type,e=>{ if(e.pointerId===pointer) api.cancelPress(); });
+    listen(b,'click',e=>{ if(e.detail===0 && !e.pointerType) api.confirm(); });
+  }
+  draw(now());
+  return api;
+}
+const registry=window.MixJuice??(window.MixJuice=Object.create(null));
+const signature=JSON.stringify(design);
+if(Object.hasOwn(registry,name)) {
+  if(registry[name]?.signature!==signature) throw Error(name+' は別の定義で登録済みです');
+  return;
+}
+registry[name]=Object.freeze({
+  signature,mount,
+  evaluate(inputs,t){return replay(inputs,t).state(t);},
+  preview(host) {
+    const v=view(host);
+    v.hit.inert=true;
+    return {draw:v.draw,destroy:v.destroy};
+  }
+});
+
+})();
+</script>
+<script>
+(function(){
+'use strict';
+const name="MJDelayButton", title="遅延";
+const design={hp:false,appearance:{background:"#172036"}};
+const checks=[
+{"title":"内側解除","min":-300,"end":240,"inputs":[[-300,"press"],[0,"release"]],"rows":[
+[-300,1,"press",{"scaleX":100.0,"scaleY":100.0,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0.0,"color":"#FFFFFF","confirmed":0}],
+[-270.0,1,"観測",{"scaleX":106.0,"scaleY":86.5,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":75.0,"color":"#FFFFFF","confirmed":0}],
+[-240,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[-150,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[-1,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[0,2,"release",{"scaleX":108.0,"scaleY":82.0,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100.0,"color":"#FFFFFF","confirmed":1}],
+[45.0,2,"観測",{"scaleX":109.75,"scaleY":106.5,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":25.0,"color":"#FFFFFF","confirmed":1}],
+[79,2,"観測",{"scaleX":109.99634842249657,"scaleY":109.94887791495199,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":1.4938271604938365,"color":"#FFFFFF","confirmed":1}],
+[80,2,"観測",{"scaleX":109.99725651577504,"scaleY":109.96159122085048,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":60.0,"depth":1.2345679012345698,"color":"#FFFFFF","confirmed":1}],
+[89,2,"観測",{"scaleX":109.99999725651577,"scaleY":109.99996159122085,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":55.5,"depth":0.012345679012355504,"color":"#FFFFFF","confirmed":1}],
+[90,2,"観測",{"scaleX":110.0,"scaleY":110.0,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":55.0,"depth":0,"color":"#FFFFFF","confirmed":1}],
+[140.0,2,"観測",{"scaleX":104.44444444444444,"scaleY":104.44444444444444,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":30.0,"depth":0,"color":"#FFFFFF","confirmed":1}],
+[165.0,2,"観測",{"scaleX":102.5,"scaleY":102.5,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":17.5,"depth":0,"color":"#FFFFFF","confirmed":1}],
+[200,2,"観測",{"scaleX":100.71111111111111,"scaleY":100.71111111111111,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":1}],
+[240,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":1}]
+]},
+{"title":"外側解除","min":-300,"end":240,"inputs":[[-300,"press"],[0,"cancel"]],"rows":[
+[-300,1,"press",{"scaleX":100.0,"scaleY":100.0,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0.0,"color":"#FFFFFF","confirmed":0}],
+[-270.0,1,"観測",{"scaleX":106.0,"scaleY":86.5,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":75.0,"color":"#FFFFFF","confirmed":0}],
+[-240,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[-150,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[-1,1,"観測",{"scaleX":108,"scaleY":82,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100,"color":"#FFFFFF","confirmed":0}],
+[0,2,"cancel",{"scaleX":108.0,"scaleY":82.0,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":100.0,"color":"#FFFFFF","confirmed":0}],
+[45.0,2,"観測",{"scaleX":102.0,"scaleY":95.5,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":25.0,"color":"#FFFFFF","confirmed":0}],
+[79,2,"観測",{"scaleX":100.11950617283951,"scaleY":99.73111111111112,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":1.4938271604938365,"color":"#FFFFFF","confirmed":0}],
+[80,2,"観測",{"scaleX":100.09876543209876,"scaleY":99.77777777777777,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":1.2345679012345698,"color":"#FFFFFF","confirmed":0}],
+[89,2,"観測",{"scaleX":100.000987654321,"scaleY":99.99777777777777,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0.012345679012355504,"color":"#FFFFFF","confirmed":0}],
+[90,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":0}],
+[140.0,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":0}],
+[165.0,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":0}],
+[200,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":0}],
+[240,2,"観測",{"scaleX":100,"scaleY":100,"x":0,"y":0,"rotation":0,"opacity":100,"fill":"#FFD166","flash":0,"depth":0,"color":"#FFFFFF","confirmed":0}]
+]}
+];
+const by=id=>document.getElementById(id);
+const factory=window.MixJuice[name], hud=!!design.hp;
+by('title').textContent=title;
+document.title=title+' ｜ MixJuice';
+by('stage').style.background=design.appearance.background;
+const manual=factory.mount(by('manual'),{onConfirmed:status});
+const preview=factory.preview(by('review'));
+const fmt=x=>Number(x.toFixed(6));
+function values(s) {
+  return hud?[s.hp,fmt(s.back),s.score,fmt(s.displayed),s.text,fmt(s.peak),s.last.join(' → ')||'—'].join(' / '):
+    [fmt(s.scaleX),fmt(s.scaleY),fmt(s.flash),s.confirmed].join(' / ');
+}
+function status() {
+  const s=manual.getState();
+  by('status').textContent=hud?'手動　HP '+s.hp+' / '+s.maxHp+'　目標得点 '+s.score.toLocaleString('en-US'):'手動　決定 '+s.confirmed+' 回';
+}
+by('note').textContent=hud?'各シナリオの開始が 0 ms です。':'300 ms 保持し、解除を 0 ms とします。';
+by('legend').textContent=hud?'HP / 背面 / 目標 / 補間 / 表示 / 倍率 % / 直近イベント':'横倍率 % / 縦倍率 % / 発光 % / 決定回数';
+const scenario=by('scenario'), seek=by('seek'), field=by('time');
+let raf=null, pos=0, last=0, test;
+function pause() {
+  if(raf!==null) cancelAnimationFrame(raf);
+  raf=null;
+}
+function hand() {
+  pause();
+  by('manual').hidden=false;
+  by('review').hidden=true;
+  manual.setVisible(true);
+  status();
+}
+by('manualMode').onclick=hand;
+by('effects').onchange=e=>{hand();manual.setEffectsEnabled(e.target.checked);};
+by('reset').onclick=()=>{if(hud) manual.resetHud(); else manual.resetVisual(); hand();};
+if(hud) for(const [label,method,n] of [
+  ['被弾 −20','changeHp',-20],['回復 ＋10','changeHp',10],
+  ['加点 ＋100','addScore',100],['減点 −100','addScore',-100]]) {
+  const button=document.createElement('button');
+  button.textContent=label;
+  button.onclick=()=>{hand();manual[method](n);status();};
+  by('actions').append(button);
+}
+function difference(a,b,key) {
+  if(['hp','maxHp','confirmed','score'].includes(key)) return a===b?0:Infinity;
+  if(typeof a==='number') return Math.abs(a-b);
+  if(typeof a!=='object') return a===b?0:Infinity;
+  if(Array.isArray(a)&&a.length!==b.length) return Infinity;
+  return Math.max(0,...Object.keys(a).map(k=>difference(a[k],b[k],k)));
+}
+function show(t,activate=true) {
+  if(activate && by('review').hidden) {
+    manual.setVisible(false);
+    by('manual').hidden=true;
+    by('review').hidden=false;
+  }
+  pos=Math.min(test.end,Math.max(test.min,t));
+  const ms=Math.floor(pos);
+  field.value=seek.value=ms;
+  const s=factory.evaluate(test.inputs,ms);
+  preview.draw(s);
+  by('current').textContent=ms+' ms　'+values(s);
+  for(const row of by('rows').rows) row.classList.toggle('active',Number(row.cells[0].textContent)===ms);
+}
+function select(activate) {
+  pause();
+  test=checks[scenario.selectedIndex];
+  field.min=seek.min=test.min;
+  field.max=seek.max=test.end;
+  const tbody=by('rows');
+  tbody.replaceChildren();
+  let max=0;
+  for(const [t,n,op,expected] of test.rows) {
+    const actual=factory.evaluate(test.inputs.slice(0,n),t);
+    const delta=difference(expected,actual);
+    max=Math.max(max,delta);
+    const tr=tbody.insertRow();
+    for(const v of [t,n+' · '+op,values(expected),values(actual),delta])
+      tr.insertCell().textContent=v;
+  }
+  by('result').textContent=(max<=0.0001?'一致':'要確認')+'　最大差 '+max;
+  show(test.min,activate);
+}
+checks.forEach(c=>scenario.add(new Option(c.title)));
+scenario.onchange=()=>select(true);
+by('first').onclick=()=>{pause();show(test.min);};
+by('pause').onclick=pause;
+seek.oninput=()=>{pause();show(+seek.value);};
+field.onchange=()=>{pause();show(Math.round(+field.value));};
+function tick() {
+  raf=null;
+  const now=performance.now();
+  show(pos+(now-last)*Number(by('rate').value));
+  last=now;
+  if(pos<test.end) raf=requestAnimationFrame(tick);
+}
+by('play').onclick=()=>{
+  pause();
+  if(pos>=test.end) pos=test.min;
+  last=performance.now();
+  tick();
+};
+window.addEventListener('blur',pause);
+window.addEventListener('pagehide',pause);
+document.addEventListener('visibilitychange',()=>{if(document.hidden) pause();});
+select(false);
+status();
+
+})();
+</script>
+</html>

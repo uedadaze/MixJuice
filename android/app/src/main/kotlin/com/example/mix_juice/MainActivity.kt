@@ -26,6 +26,8 @@ class MainActivity : FlutterActivity() {
                         type = when (name.substringAfterLast('.')) {
                             "json" -> "application/json"
                             "cs" -> "text/x-csharp"
+                            "html" -> "text/html"
+                            "js" -> "text/javascript"
                             else -> "text/markdown"
                         }
                         putExtra(Intent.EXTRA_TITLE, name)

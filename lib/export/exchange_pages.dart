@@ -1,3 +1,5 @@
+import 'web/generate.dart';
+import 'web/setup.dart';
 import 'unity/definition.dart';
 import 'unity/generate.dart';
 import '../hud/preview.dart';
@@ -24,7 +26,16 @@ class ExportPage extends StatefulWidget {
   State<ExportPage> createState() => _ExportPageState();
 }
 
-enum _Output { recipe, json, unity }
+enum _Output { recipe, json, unity, web }
+
+enum _WebFile {
+  html('試遊HTML', 'html'),
+  js('組み込みJS', 'js'),
+  guide('導入手順', 'setup.md');
+
+  final String label, ext;
+  const _WebFile(this.label, this.ext);
+}
 
 class _ExportPageState extends State<ExportPage> {
   late final document = widget.document;
@@ -35,19 +46,30 @@ class _ExportPageState extends State<ExportPage> {
   String className = '', error = '';
   bool setup = false, wrap = false;
 
+  String webName = '';
+  WebSource? source;
+  _WebFile file = _WebFile.html;
+  bool webWrap = true;
+  bool get web => tab == _Output.web;
+  bool get generated => web || tab == _Output.unity;
+  WebOutput? get webOutput =>
+      web && validClass(webName) ? source?.generate(webName) : null;
+  bool get invalid => generated && (web ? webOutput == null : output == null);
+
   void select(_Output target) {
     FocusScope.of(context).unfocus();
     setState(() {
       tab = target;
       message = '';
-      if (target == _Output.unity && definition == null) {
+      if (generated && definition == null) {
         try {
           definition = Definition(document);
-          className = definition!.suggestion;
+          webName = className = definition!.suggestion;
         } on FormatException catch (e) {
           error = '変換できません。${e.message}';
         }
       }
+      if (web && definition != null) source ??= WebSource(definition!);
     });
   }
 
@@ -59,62 +81,96 @@ class _ExportPageState extends State<ExportPage> {
   }
 
   String get content => switch (tab) {
+        _Output.web => switch (file) {
+            _WebFile.html => webOutput!.html,
+            _WebFile.js => webOutput!.js,
+            _WebFile.guide => webOutput!.setup,
+          },
         _Output.recipe => markdown,
         _Output.json => json,
         _Output.unity => setup ? output!.setup : output!.code,
       };
   String get filename => switch (tab) {
+        _Output.web => '$webName.${file.ext}',
         _Output.recipe => document.filename('md'),
         _Output.json => document.filename('json'),
         _Output.unity => setup ? '$className.setup.md' : '$className.cs',
       };
   Widget preview() {
     const style = TextStyle(fontFamily: 'monospace', fontSize: 13);
-    if (tab != _Output.unity) return SelectableText(content, style: style);
+    if (!generated) return SelectableText(content, style: style);
     if (error.isNotEmpty) return Text(error);
-    final result = output;
+    final folded = web ? webWrap : setup || wrap;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextFormField(
-          initialValue: className.substring(2),
+          initialValue: (web ? webName : className).substring(2),
           enabled: !busy,
           autocorrect: false,
           enableSuggestions: false,
           decoration: InputDecoration(
-              labelText: 'クラス名',
+              labelText: web ? '生成名' : 'クラス名',
               prefixText: 'MJ',
               floatingLabelBehavior: FloatingLabelBehavior.always,
               errorMaxLines: 3,
-              errorText: result == null
-                  ? 'MJの後は英字から始め、半角英数字と _ で61文字以内にしてください'
-                  : null),
+              errorText:
+                  invalid ? 'MJの後は英字から始め、半角英数字と _ で61文字以内にしてください' : null),
           onChanged: (v) => setState(() {
-                className = 'MJ$v';
+                if (web) {
+                  webName = 'MJ$v';
+                } else {
+                  className = 'MJ$v';
+                }
                 message = '';
               })),
-      const Text('既存クラスと同名なら別名で再生成してください。'),
-      Row(children: [
-        for (final b in [false, true])
-          Expanded(
-              child: TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                            setup = b;
-                            message = '';
-                          }),
-                  child: Text(b ? '導入手順' : 'コード')))
-      ]),
-      if (result != null) ...[
+      if (web) ...[
+        const Text(warning),
+        const Text('同名の別案は別名で再生成してください。'),
+        Wrap(children: [
+          for (final item in _WebFile.values)
+            TextButton(
+                style: TextButton.styleFrom(
+                    backgroundColor:
+                        file == item ? const Color(0xffeee8ff) : null),
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                          file = item;
+                          message = '';
+                        }),
+                child: Text(item.label))
+        ]),
+      ] else ...[
+        const Text('既存クラスと同名なら別名で再生成してください。'),
+        Row(children: [
+          for (final b in [false, true])
+            Expanded(
+                child: TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() {
+                              setup = b;
+                              message = '';
+                            }),
+                    child: Text(b ? '導入手順' : 'コード')))
+        ]),
+      ],
+      if (!invalid) ...[
         Text(filename, style: const TextStyle(fontWeight: FontWeight.bold)),
-        if (!setup) ...[
-          Text(result.summary),
+        if (web || !setup) ...[
+          Text(web ? source!.summary : output!.summary),
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('長い行を折り返す'),
-              value: wrap,
-              onChanged: (v) => setState(() => wrap = v)),
+              value: folded,
+              onChanged: (v) => setState(() {
+                    if (web) {
+                      webWrap = v;
+                    } else {
+                      wrap = v;
+                    }
+                  })),
         ],
-        if (setup || wrap)
+        if (folded)
           Text(content, style: style)
         else
           SingleChildScrollView(
@@ -180,7 +236,7 @@ class _ExportPageState extends State<ExportPage> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!typing || tab != _Output.unity) ...[
+                      if (!typing || !generated) ...[
                         Text(d.name,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -188,25 +244,32 @@ class _ExportPageState extends State<ExportPage> {
                                 fontWeight: FontWeight.bold, fontSize: 18)),
                         Text(widget.source),
                         Text('${d.mode} ・ ${d.policy}'),
-                        Row(children: [
-                          for (final i in _Output.values)
-                            Expanded(
-                                child: Semantics(
-                                    selected: i == tab,
-                                    child: TextButton(
-                                        style: TextButton.styleFrom(
-                                            backgroundColor: i == tab
-                                                ? const Color(0xffeee8ff)
-                                                : null),
-                                        onPressed:
-                                            busy ? null : () => select(i),
-                                        child: FittedBox(
+                        SizedBox(
+                            height: 48,
+                            child: ListView(
+                                primary: false,
+                                scrollDirection: Axis.horizontal,
+                                children: [
+                                  for (final i in _Output.values)
+                                    Semantics(
+                                        selected: i == tab,
+                                        child: TextButton(
+                                            style: TextButton.styleFrom(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6),
+                                                backgroundColor: i == tab
+                                                    ? const Color(0xffeee8ff)
+                                                    : null),
+                                            onPressed:
+                                                busy ? null : () => select(i),
                                             child: Text(switch (i) {
-                                          _Output.recipe => 'レシピ',
-                                          _Output.json => 'JSON',
-                                          _Output.unity => 'Unity C#'
-                                        })))))
-                        ]),
+                                              _Output.recipe => 'レシピ',
+                                              _Output.json => 'JSON',
+                                              _Output.unity => 'Unity C#',
+                                              _Output.web => 'Web'
+                                            })))
+                                ])),
                       ],
                       Expanded(
                           key: const ValueKey('export-body'),
@@ -220,11 +283,8 @@ class _ExportPageState extends State<ExportPage> {
                                   style: FilledButton.styleFrom(
                                       padding: EdgeInsets.zero,
                                       minimumSize: const Size(0, 48)),
-                                  onPressed: busy ||
-                                          (tab == _Output.unity &&
-                                              output == null)
-                                      ? null
-                                      : () => send(save),
+                                  onPressed:
+                                      busy || invalid ? null : () => send(save),
                                   child: FittedBox(
                                       child: Text(save ? 'ファイルに保存' : '全文コピー'))))
                       ]),

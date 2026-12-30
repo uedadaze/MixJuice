@@ -23,7 +23,11 @@ class MainActivity : FlutterActivity() {
                     "read" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*" }
                     "save" -> Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         val name = call.argument<String>("name")!!
-                        type = if (name.endsWith(".json")) "application/json" else "text/markdown"
+                        type = when (name.substringAfterLast('.')) {
+                            "json" -> "application/json"
+                            "cs" -> "text/x-csharp"
+                            else -> "text/markdown"
+                        }
                         putExtra(Intent.EXTRA_TITLE, name)
                         contents = call.argument<ByteArray>("bytes")
                     }

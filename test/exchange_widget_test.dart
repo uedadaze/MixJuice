@@ -196,6 +196,51 @@ void main() {
             .onPressed,
         isNull);
   });
+  testWidgets(
+      'Unity draft and saved copy, invalid name, cancellation and retry',
+      (t) async {
+    await start(t);
+    await output(t);
+    await tap(t, find.text('Unity C#'));
+    await t.enterText(find.byType(TextFormField), '0');
+    await t.pumpAndSettle();
+    expect(
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '全文コピー'))
+            .onPressed,
+        isNull);
+    await t.enterText(find.byType(TextFormField), 'Trial');
+    await t.pumpAndSettle();
+    await tap(t, find.text('全文コピー'));
+    expect(io.clipboard, contains('class MJTrial'));
+    expect(io.clipboard, contains('"flash",80,'));
+    io.cancel = true;
+    await tap(t, find.text('ファイルに保存'));
+    expect(find.text('ファイルに保存しました'), findsNothing);
+    io.cancel = false;
+    io.fail = true;
+    await tap(t, find.text('ファイルに保存'));
+    expect(find.textContaining('保存に失敗'), findsOneWidget);
+    io.fail = false;
+    await tap(t, find.text('ファイルに保存'));
+    expect(io.filename, 'MJTrial.cs');
+    expect(io.text, io.clipboard);
+    await tap(t, find.text('導入手順'));
+    await tap(t, find.text('全文コピー'));
+    await tap(t, find.text('ファイルに保存'));
+    expect(io.filename, 'MJTrial.setup.md');
+    expect(io.text, io.clipboard);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('即時 *'), findsOneWidget);
+    await tap(t, find.text('保存一覧'));
+    await tap(t, find.byTooltip('即時の操作'));
+    await tap(t, find.text('この案を出力'));
+    await tap(t, find.text('Unity C#'));
+    await tap(t, find.text('全文コピー'));
+    expect(io.clipboard, contains('"flash",0,'));
+    expect(store.backup.existsSync(), false);
+  });
   for (final size in [const Size(320, 568), const Size(390, 844)]) {
     for (final scale in [1.0, 1.3]) {
       testWidgets('export and add $size text $scale', (t) async {
@@ -221,6 +266,33 @@ void main() {
           await tap(t, find.text('ファイルに保存'));
           expect(io.filename, 'MixJuice_即時.${tab == "JSON" ? "json" : "md"}');
         }
+        await tap(t, find.text('Unity C#'));
+        await t.tap(find.byType(TextFormField));
+        t.view.viewInsets = const FakeViewPadding(bottom: 280);
+        await t.pumpAndSettle();
+        await t.enterText(find.byType(TextFormField), 'TestButton');
+        await t.pumpAndSettle();
+        expect(find.text('MJTestButton.cs'), findsOneWidget);
+        t.view.resetViewInsets();
+        await t.pumpAndSettle();
+        for (final label in ['長い行を折り返す', '導入手順']) {
+          await tap(t, find.text(label));
+          final scroll = t.state<ScrollableState>(find
+              .descendant(
+                  of: find.byType(SingleChildScrollView),
+                  matching: find.byType(Scrollable))
+              .first);
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pumpAndSettle();
+          expect(scroll.position.extentAfter, 0);
+          expect(find.text('ファイルに保存').hitTestable(), findsOneWidget);
+          await tap(t, find.text('ファイルに保存'));
+          expect(io.filename, endsWith(label == '導入手順' ? '.setup.md' : '.cs'));
+          scroll.position.jumpTo(0);
+          await t.pumpAndSettle();
+        }
+        await tap(t, find.text('JSON'));
+        await tap(t, find.text('ファイルに保存'));
         await t.pageBack();
         await t.pumpAndSettle();
         await input(t);

@@ -1,3 +1,4 @@
+import '../hud/settings.dart';
 import 'dart:convert';
 import '../motion/button_settings.dart';
 import '../motion/timeline.dart';
@@ -7,8 +8,16 @@ class ButtonDocument {
   final String name;
   final Design design;
   const ButtonDocument(this.name, this.design);
-  String get mode => design.timeline.custom == null ? '簡易' : '詳細';
-  String get policy => design.timeline.ignore ? '完了まで無視' : '現在値から再開';
+  String get mode => design.hud != null
+      ? "HP・スコア"
+      : design.timeline.custom == null
+          ? '簡易'
+          : '詳細';
+  String get policy => design.hud != null
+      ? "連続入力"
+      : design.timeline.ignore
+          ? '完了まで無視'
+          : '現在値から再開';
   String filename(String extension) {
     final clean = name
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f\x7f]'), '')
@@ -18,7 +27,7 @@ class ButtonDocument {
   }
 
   String encode() => '${const JsonEncoder.withIndent("  ").convert({
-            "format": "mixjuice.button",
+            "format": "mixjuice.${design.kind}",
             "formatVersion": 1,
             "name": name,
             "design": design.toJson()
@@ -51,7 +60,7 @@ class ButtonDocument {
     }
     final v =
         _object(root, 'ルート', ['format', 'formatVersion', 'name', 'design']);
-    if (v['format'] != 'mixjuice.button') {
+    if (!['mixjuice.button', 'mixjuice.hud'].contains(v['format'])) {
       throw const FormatException('形式名が違います。単一案の出力ファイルを選択してください');
     }
     if (v['formatVersion'] is! int || v['formatVersion'] != 1) {
@@ -61,6 +70,13 @@ class ButtonDocument {
     if (name is! String) throw const FormatException('案名は文字列で指定してください');
     final error = Library.nameError(name);
     if (error != null) throw FormatException('案名に問題があります。$error');
+    if (v['format'] == 'mixjuice.hud') {
+      if (v['design'] is! Json) {
+        throw const FormatException('designの形式が不正です');
+      }
+      return ButtonDocument(
+          name.trim(), Design.hud(HudSettings.parse(v['design'])));
+    }
     final d =
         _object(v['design'], 'design', ['motion', 'appearance', 'timeline']);
     final m =

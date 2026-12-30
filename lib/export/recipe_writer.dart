@@ -1,3 +1,5 @@
+import '../hud/settings.dart';
+import '../hud/simulation.dart';
 import '../motion/timeline.dart';
 import 'button_codec.dart';
 
@@ -47,6 +49,7 @@ String _escape(String text) => text.replaceAllMapped(
     RegExp(r'[!-/:-@\[-`{-~]'), (m) => '&#${m[0]!.codeUnitAt(0)};');
 
 String recipe(ButtonDocument doc) {
+  if (doc.design.hud != null) return hudRecipe(doc.name, doc.design.hud!);
   final d = doc.design, a = d.appearance, m = d.motion;
   final clips = d.timeline.resolve(m);
   final base = idle(a['fill']);
@@ -180,5 +183,100 @@ String recipe(ButtonDocument doc) {
     ];
     line('$prefix ${values.join(" | ")} |');
   }
+  return out.toString();
+}
+
+String hudChecks(HudSettings d) {
+  final out = StringBuffer();
+  for (final entry in scenarios.entries) {
+    final seq = entry.value;
+    final length = HudSimulation.length(d, seq);
+    out.writeln('### ${entry.key}\n');
+    out.writeln(
+        '初期状態から入力する。終了時刻は ${_number(length)} ms。各行は入力直後の値で、同時刻は行順に処理する。\n');
+    out.writeln('| ms | 操作 | HP | 背面 | 目標 | 補間値 | 表示文字列 | 倍率 % | 発火イベント |');
+    out.writeln('|---:|---|---:|---:|---:|---:|---|---:|---|');
+    final sim = HudSimulation(d);
+    final times = <num>{
+      ...seq.map((v) => v.ms),
+      length,
+      if (entry.key == '連続被弾と回復') ...[300, 600, 800]
+    };
+    for (final v in seq) {
+      if (v.source == 'hp') {
+        final start = v.ms + (v.value < 0 ? d.hp['delayMs'] as int : 0);
+        times.addAll([
+          start,
+          start + d.hp['followMs'] / 2,
+          start + (d.hp['followMs'] as int)
+        ]);
+      } else {
+        times.addAll([
+          v.ms + d.score['countMs'] / 2,
+          v.ms + (d.score['countMs'] as int)
+        ]);
+      }
+    }
+    void row(num t, String input, String events) {
+      out.writeln(
+          '| ${_number(t)} | $input | ${sim.hp} | ${_number(sim.back(t))} | ${sim.score} | ${_number(sim.displayed(t))} | ${sim.text(t)} | ${_number(sim.peak(t))} | $events |');
+    }
+
+    for (final t in times.toList()..sort()) {
+      final inputs = seq.where((i) => i.ms == t);
+      if (inputs.isEmpty) row(t, '観測', '—');
+      for (final i in inputs) {
+        final previous = sim.last;
+        sim.apply(i);
+        row(t, '${i.source} ${i.value > 0 ? "+" : ""}${i.value}',
+            identical(previous, sim.last) ? '—' : sim.last.join('、'));
+      }
+    }
+    out.writeln();
+  }
+  return '${out.toString().trimRight()}\n';
+}
+
+String hudRecipe(String name, HudSettings d) {
+  final out = StringBuffer();
+  void line(String s) => out.writeln(s);
+  line('# HP・スコアの実装レシピ\n');
+  line('案名（表示専用）「${_escape(name)}」\n');
+  line('## 配置と外観\n');
+  line(
+      '背景 ${d.appearance["background"]}。上段はHPラベルと現在値 / 最大値、次に二層ゲージ、下段は得点ラベルと整数。長い表示は段を分けて全桁を収める。パネルの高さは内容に合わせ、装飾を消しても配置を保つ。角丸は短辺の半分まで。\n');
+  String fields(Data data) => data.entries.map((e) {
+        final value = e.value;
+        final label = value is bool
+            ? (value ? 'オン' : 'オフ')
+            : e.key == 'text'
+                ? _escape(value)
+                : choiceLabels[value] ?? value;
+        return '${hudLabels[e.key]} $label${hudUnit(e.key)}';
+      }).join('、');
+  for (final e in elements.entries) {
+    line('- ${e.value}　${fields(d.appearance[e.key])}');
+  }
+  line('\n## HPの追従\n');
+  line('${fields(d.hp)}。\n');
+  line(
+      '実値Hを0〜最大HPに制限し、文字と前面を即時更新する。背面Bは小数。左端から内幅×各値/最大HPを描き、同じ輪郭で切り取る。0幅は描かない。被弾時は現在のBを評価して遅延を数え直し、追従時間でHへ補間する。回復時は${d.hp["recovery"] == "snap" ? "即座にBをHに揃える" : "Bと新Hの大きい方から遅延なしで新Hを追う"}。H×100 ≦ 最大HP×危険域% のとき危険色と「低HP」を使う。\n');
+  line('## 得点\n');
+  line('${fields(d.score)}。\n');
+  line(
+      '目標Sへの加減算後に0〜999999999へ制限する。小数の表示値Vを入力時点で評価し、新Sまで補間する。丸めと桁区切りは表示時だけ行う。加点は現在倍率から最大までEaseOutCubic、続いて100%までEaseOutQuad。減点は復元のみ。区間の倍率を乗算する。\n');
+  line('## イベントと合成\n');
+  line(
+      '同値では再始動しない。実値変化で増減と通過を判定する。HPは危険域に入ると下向き、出ると上向き。得点はしきい値以上になると上向き、未満に戻ると下向き。同時刻の入力は順に処理する。同じ要素・属性だけ現在値から再開し、開始が遅い行、同時なら通過、さらに同じなら下の行を優先する。拡縮は横と縦に展開。基準色には危険色を反映する。終値が基準と違えば90 msのEaseOutQuadで戻す。\n');
+  line(
+      '正規化時間uは経過/長さを0〜1に制限。0 msは即時終値。始値に差分×f(u)を足す。linearはu、easeOutQuadは1−(1−u)²、easeOutCubicは1−(1−u)³、easeOutBackは1+2.70158×(u−1)³+1.70158×(u−1)²。色はRGB別に四捨五入する。currentは区間開始時の値、baseは待機値。\n');
+  for (final (i, v) in d.clips.indexed) {
+    final c = v.spec;
+    line(
+        '- ${i + 1}　${v.source}・${valueEvents[v.event]} → ${elements[v.element]}・${targets[c.target]!.$1}　開始 ${c.start} ms、長さ ${c.duration} ms、${c.from} → ${c.to} ${targets[c.target]!.$4}、${c.curve}${c.target == "flash" ? "、色 ${c.color}" : ""}${c.enabled ? "" : "（無効・再生対象外）"}');
+  }
+  line('\nリセットは全入力・イベント・補間を破棄し初期値に戻す。非アクティブ化と演出オフでは実値に揃え、オフ中も実値と危険判定を更新する。\n');
+  line('## 再現チェック\n');
+  out.write(hudChecks(d));
   return out.toString();
 }

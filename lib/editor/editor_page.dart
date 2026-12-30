@@ -1,3 +1,8 @@
+import 'package:clock/clock.dart';
+import '../hud/settings.dart';
+import '../hud/session.dart';
+import '../hud/simulation.dart';
+import '../hud/preview.dart';
 import 'dart:async';
 import 'dart:math' as math;
 // ignore: deprecated_member_use
@@ -13,6 +18,7 @@ import '../export/exchange_pages.dart';
 import 'appearance.dart';
 import 'preview_button.dart';
 part 'library_panel.dart';
+part 'hud_panel.dart';
 part 'timeline_panel.dart';
 
 class EditorPage extends StatefulWidget {
@@ -29,8 +35,15 @@ class EditorPage extends StatefulWidget {
 }
 
 class _EditorPageState extends State<EditorPage>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   final studio = Studio();
+  final hudClock = clock.stopwatch()..start();
+  late final Ticker hudTicker = createTicker((_) => advanceHud());
+  HudSession? trial;
+  HudSession? savedTrial;
+  String hudGroup = 'hp', hudElement = 'panel', eventSource = 'hp';
+  final hudUndo = <List<HudClip>>[], hudRedo = <List<HudClip>>[];
+
   late final Ticker playback = createTicker(tick);
   void refresh([VoidCallback? action]) => setState(action ?? () {});
 
@@ -62,6 +75,7 @@ class _EditorPageState extends State<EditorPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    hudTicker.dispose();
     playback.dispose();
     studio.axis.dispose();
     scroll.dispose();
@@ -72,6 +86,10 @@ class _EditorPageState extends State<EditorPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
       halt();
+      hudTicker.stop();
+      trial?.stop();
+      savedTrial?.stop();
+      refresh();
       flush();
     }
   }
@@ -107,6 +125,10 @@ class _EditorPageState extends State<EditorPage>
 
   void edit(Design value, bool end) {
     if (playback.isActive) halt();
+    if (value.hud != null) {
+      hudTicker.stop();
+      session.configure(value.hud!);
+    }
     timer?.cancel();
     setState(() {
       library = library.edit(value);
@@ -242,7 +264,8 @@ class _EditorPageState extends State<EditorPage>
   String? previewBackground;
 
   Future<void> chooseBackground() async {
-    final initial = library.draft.appearance['background'] as String;
+    final initial = (library.draft.hud?.appearance ??
+        library.draft.appearance)['background'] as String;
     final selected = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -371,26 +394,28 @@ class _EditorPageState extends State<EditorPage>
                   controller: scroll,
                   padding: EdgeInsets.fromLTRB(
                       16, 8, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
-                  child: comparing
-                      ? comparison()
-                      : switch (tab) {
-                          0 => motionPanel(),
-                          1 => Form(
-                              key: colorForm,
-                              child: AppearancePanel(
-                                  key: ValueKey(appearanceReset),
-                                  data: library.draft.appearance,
-                                  change: (k, v, end) =>
-                                      edit(library.draft.change(k, v), end),
-                                  reset: () {
-                                    appearanceReset++;
-                                    edit(
-                                        Design(settings, defaults,
-                                            library.draft.timeline),
-                                        true);
-                                  })),
-                          _ => libraryPanel()
-                        }))
+                  child: isHud
+                      ? hudEditor()
+                      : comparing
+                          ? comparison()
+                          : switch (tab) {
+                              0 => motionPanel(),
+                              1 => Form(
+                                  key: colorForm,
+                                  child: AppearancePanel(
+                                      key: ValueKey(appearanceReset),
+                                      data: library.draft.appearance,
+                                      change: (k, v, end) =>
+                                          edit(library.draft.change(k, v), end),
+                                      reset: () {
+                                        appearanceReset++;
+                                        edit(
+                                            Design(settings, defaults,
+                                                library.draft.timeline),
+                                            true);
+                                      })),
+                              _ => libraryPanel()
+                            }))
         ]));
   }
 
@@ -399,7 +424,7 @@ class _EditorPageState extends State<EditorPage>
   @override
   Widget build(BuildContext context) {
     final ab = pair;
-    final name = library.source?.name ?? '新規';
+    final name = library.source?.name ?? (isHud ? 'HP・スコア' : '新規');
     return Scaffold(
         backgroundColor: const Color(0xff172036),
         resizeToAvoidBottomInset: false,
@@ -441,7 +466,9 @@ class _EditorPageState extends State<EditorPage>
               PopupMenuButton<String>(
                   iconColor: Colors.white,
                   onSelected: (s) {
-                    if (s == '出力') {
+                    if (s == '新規') {
+                      newProject();
+                    } else if (s == '出力') {
                       exportButton();
                     } else if (s == '初期化') {
                       open(null);
@@ -450,12 +477,17 @@ class _EditorPageState extends State<EditorPage>
                     }
                   },
                   itemBuilder: (_) => [
-                        for (final s in ['出力', '名前を付けて保存', '初期化'])
+                        for (final s in ['新規', '出力', '名前を付けて保存', '初期化'])
                           PopupMenuItem(value: s, child: Text(s))
                       ])
             ] else
               TextButton(
                   onPressed: () => compareChange(() {
+                        if (isHud) {
+                          hudTicker.stop();
+                          trial = savedTrial;
+                          savedTrial = null;
+                        }
                         pair = null;
                         locked = false;
                         switchPanel(tab);
@@ -476,6 +508,7 @@ class _EditorPageState extends State<EditorPage>
                       style: TextStyle(
                           color: failed ? Colors.amber : Colors.white70)))),
           Expanded(child: LayoutBuilder(builder: (context, box) {
+            if (isHud) return hudLayout(box);
             if (box.maxHeight < 390 && box.maxWidth >= 540) {
               return Row(children: [
                 Expanded(child: preview(Size(box.maxWidth / 2, box.maxHeight))),

@@ -1,0 +1,116 @@
+{
+  "format": "mixjuice.hud",
+  "formatVersion": 1,
+  "name": "余韻",
+  "design": {
+    "hp": {
+      "maxHp": 100,
+      "initialHp": 100,
+      "delayMs": 200,
+      "followMs": 400,
+      "followCurve": "linear",
+      "recovery": "snap",
+      "lowPercent": 30
+    },
+    "score": {
+      "initialScore": 0,
+      "countMs": 300,
+      "countCurve": "linear",
+      "rounding": "nearest",
+      "grouping": true,
+      "peakPercent": 120,
+      "riseMs": 60,
+      "settleMs": 140,
+      "threshold": 1000
+    },
+    "appearance": {
+      "background": "#172036",
+      "panel": {
+        "visible": true,
+        "color": "#25334A",
+        "width": 288,
+        "padding": 16,
+        "radius": 16,
+        "borderWidth": 0,
+        "borderColor": "#FFFFFF"
+      },
+      "hpLabel": {
+        "visible": true,
+        "text": "HP",
+        "color": "#FFFFFF",
+        "size": 14
+      },
+      "scoreLabel": {
+        "visible": true,
+        "text": "SCORE",
+        "color": "#FFFFFF",
+        "size": 14
+      },
+      "gauge": {
+        "visible": true,
+        "height": 18,
+        "radius": 9,
+        "empty": "#101827",
+        "back": "#FFB347",
+        "front": "#46D6A2",
+        "danger": "#FF5C70"
+      },
+      "hpValue": {
+        "visible": true,
+        "color": "#FFFFFF",
+        "size": 16,
+        "bold": true
+      },
+      "scoreValue": {
+        "visible": true,
+        "color": "#FFFFFF",
+        "size": 28,
+        "bold": true
+      }
+    },
+    "clips": [
+      {
+        "id": "danger",
+        "event": "crossDown",
+        "target": "flash",
+        "startMs": 0,
+        "durationMs": 120,
+        "from": 60,
+        "to": 0,
+        "curve": "linear",
+        "enabled": true,
+        "color": "#FFFFFF",
+        "source": "hp",
+        "element": "gauge"
+      },
+      {
+        "id": "bonus",
+        "event": "crossUp",
+        "target": "flash",
+        "startMs": 0,
+        "durationMs": 120,
+        "from": 60,
+        "to": 0,
+        "curve": "linear",
+        "enabled": true,
+        "color": "#FFD700",
+        "source": "score",
+        "element": "scoreValue"
+      },
+      {
+        "id": "off",
+        "event": "decrease",
+        "target": "flash",
+        "startMs": 0,
+        "durationMs": 250,
+        "from": 60,
+        "to": 0,
+        "curve": "linear",
+        "enabled": false,
+        "color": "#FFFFFF",
+        "source": "hp",
+        "element": "gauge"
+      }
+    ]
+  }
+}

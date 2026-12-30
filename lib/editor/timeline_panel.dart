@@ -29,7 +29,8 @@ class Studio {
 extension _TimelinePanel on _EditorPageState {
   Timeline get plan => library.draft.timeline;
   bool get custom => plan.custom != null;
-  List<ClipSpec> get clips => plan.resolve(settings);
+  List<ClipSpec> get clips =>
+      isHud ? config.clips.map((v) => v.spec).toList() : plan.resolve(settings);
   EventRun get reviewRun => EventRun.review(
       clips, studio.event, library.draft.appearance['fill'], studio.hold);
   int get prelude =>
@@ -123,8 +124,20 @@ extension _TimelinePanel on _EditorPageState {
     applyTimeline(from.removeLast(), history: false);
   }
 
-  void replaceClips(List<ClipSpec> list) =>
+  void replaceClips(List<ClipSpec> list) {
+    if (isHud) {
+      final old = {for (final v in config.clips) v.spec.id: v};
+      final result = <HudClip>[];
+      for (final c in list) {
+        final meta = old[c.id] ?? result.last;
+        result.add(HudClip(meta.source, meta.element, meta.event, c));
+      }
+      updateHudClips(result);
+    } else {
       applyTimeline(Timeline(List.unmodifiable(list), plan.ignore));
+    }
+  }
+
   void changeClip(ClipSpec clip, Data fields) {
     final list = clips.toList();
     final i = list.indexWhere((c) => c.id == clip.id);
@@ -181,7 +194,11 @@ extension _TimelinePanel on _EditorPageState {
     final list = clips.toList();
     final i = list.indexWhere((v) => v.id == c.id);
     var j = i + delta;
-    while (j >= 0 && j < list.length && list[j].event != c.event) {
+    while (j >= 0 &&
+        j < list.length &&
+        (isHud
+            ? config.clips[j].source != config.clips[i].source
+            : list[j].event != c.event)) {
       j += delta;
     }
     if (j >= 0 && j < list.length) {
@@ -369,7 +386,10 @@ extension _TimelinePanel on _EditorPageState {
           special = start ? 'current' : 'base';
       final value = start ? c.from : c.to;
       final fallback = c.target == 'fill'
-          ? library.draft.appearance['fill']
+          ? (isHud
+              ? session.current.color(
+                  config.clips.firstWhere((v) => v.spec.id == c.id).element)
+              : library.draft.appearance['fill'])
           : idle('#FFFFFF')[c.target] ?? 100;
       return Wrap(children: [
         action(

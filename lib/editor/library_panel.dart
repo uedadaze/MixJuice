@@ -45,7 +45,13 @@ extension _LibraryPanel on _EditorPageState {
     return commit(library.save(name, library.draft, replace: existing));
   }
 
-  Future<void> open(Preset? item) async {
+  Future<void> newProject() async {
+    final kind = await ask('新規', ['決定ボタン', 'HP・スコア']);
+    if (!mounted || kind == null || kind == 'キャンセル') return;
+    await open(null, hud: kind == 'HP・スコア');
+  }
+
+  Future<void> open(Preset? item, {bool? hud}) async {
     if (library.dirty) {
       final choice = await ask('編集中の変更があります', ['保存して続行', '破棄']);
       if (!mounted || choice == null || choice == 'キャンセル') return;
@@ -54,10 +60,20 @@ extension _LibraryPanel on _EditorPageState {
     if (!mounted) return;
     final current =
         library.items.where((p) => p.id == item?.id).firstOrNull ?? item;
-    final next = library.open(current);
+    final next = current == null && (hud ?? isHud)
+        ? library.open(null).edit(const Design.hud())
+        : library.open(current);
     void apply() {
       cancel();
       studio.clear();
+      hudTicker.stop();
+      trial = null;
+      savedTrial = null;
+      hudUndo.clear();
+      hudRedo.clear();
+      hudGroup = 'hp';
+      hudElement = 'panel';
+      eventSource = 'hp';
       appearanceReset++;
       switchPanel(0);
       if (item == null) {
@@ -85,9 +101,12 @@ extension _LibraryPanel on _EditorPageState {
     }
     final name = saved?.name ?? library.source?.name ?? '無題のボタン';
     final snapshot = saved?.design ?? library.draft;
-    final doc = ButtonDocument(name, Design.parse(snapshot.toJson(), 2));
+    final doc = ButtonDocument(
+        name, Design.parse({'kind': snapshot.kind, ...snapshot.toJson()}, 3));
     final source = saved != null
-        ? (standards.contains(saved) ? '標準見本' : '保存版')
+        ? ((standards.contains(saved) || hudStandards.contains(saved))
+            ? '標準見本'
+            : '保存版')
         : (library.dirty
             ? '編集中・保存版と差あり'
             : library.source == null
@@ -167,10 +186,12 @@ extension _LibraryPanel on _EditorPageState {
     return ListTile(
         contentPadding: EdgeInsets.zero,
         leading: CircleAvatar(
-            radius: 14, backgroundColor: colorOf(d.appearance['fill'])),
+            radius: 14,
+            backgroundColor: colorOf(
+                d.hud?.appearance['gauge']['front'] ?? d.appearance['fill'])),
         title: Text(p.name),
         subtitle: Text(
-            '反発 ${d.motion.peakScale}%${custom ? "\n${p.updated.toLocal().toString().substring(0, 16)}" : ""}'),
+            '${d.kindLabel}　${d.hud == null ? "反発 ${d.motion.peakScale}%" : "最大HP ${d.hud!.hp['maxHp']}"}${custom ? "\n${p.updated.toLocal().toString().substring(0, 16)}" : ""}'),
         onTap: () => open(p),
         trailing: PopupMenuButton<String>(
             tooltip: '${p.name}の操作',
@@ -196,17 +217,20 @@ extension _LibraryPanel on _EditorPageState {
         for (final p in library.items) entry(p, true),
         const Divider(),
         const Text('標準見本', style: TextStyle(fontWeight: FontWeight.bold)),
-        for (final p in standards) entry(p, false)
+        for (final p in [...standards, ...hudStandards]) entry(p, false)
       ]);
   Future<void> startComparison() async {
-    flush();
-    final options = [...library.items, ...standards];
+    final options = [...library.items, ...standards, ...hudStandards]
+        .where((p) => p.design.kind == library.draft.kind);
     final chosen = <Preset>[];
     for (final label in ['A', 'B']) {
       if (!mounted) return;
       final p = await showDialog<Preset>(
           context: context,
           builder: (ctx) => SimpleDialog(title: Text('$label を選択'), children: [
+                const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Text("同じ種類の案だけ比較できます")),
                 for (final p in options)
                   if (!chosen.contains(p))
                     ListTile(
@@ -217,6 +241,11 @@ extension _LibraryPanel on _EditorPageState {
     }
     if (mounted) {
       compareChange(() {
+        if (isHud) {
+          hudTicker.stop();
+          savedTrial = session..stop();
+          trial = HudSession(chosen.first.design.hud!);
+        }
         pair = chosen;
         locked = false;
         useB = false;
@@ -237,26 +266,29 @@ extension _LibraryPanel on _EditorPageState {
                 : Icons.radio_button_off),
             title: Text('${i == 0 ? "A" : "B"} ${p.name}'),
             selected: useB == (i == 1),
-            onTap: () => compareChange(() => useB = i == 1)),
+            onTap: () => changeComparison(() => useB = i == 1)),
       SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('外観をAに固定'),
           value: locked,
-          onChanged: (v) => compareChange(() => locked = v)),
-      for (final p in Parameter.values)
-        Builder(builder: (_) {
-          final a = p.read(ab.first.design.motion),
-              b = p.read(ab.last.design.motion);
-          return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Wrap(spacing: 10, children: [
-                Text(p.label),
-                Text('A $a${p.unit} → B $b${p.unit}',
-                    style: TextStyle(
-                        fontWeight:
-                            a == b ? FontWeight.normal : FontWeight.bold))
-              ]));
-        })
+          onChanged: (v) => changeComparison(() => locked = v)),
+      if (isHud)
+        hudDifferences()
+      else
+        for (final p in Parameter.values)
+          Builder(builder: (_) {
+            final a = p.read(ab.first.design.motion),
+                b = p.read(ab.last.design.motion);
+            return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Wrap(spacing: 10, children: [
+                  Text(p.label),
+                  Text('A $a${p.unit} → B $b${p.unit}',
+                      style: TextStyle(
+                          fontWeight:
+                              a == b ? FontWeight.normal : FontWeight.bold))
+                ]));
+          })
     ]);
   }
 }

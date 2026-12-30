@@ -1,3 +1,5 @@
+import '../hud/preview.dart';
+import '../hud/simulation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../editor/preview_button.dart';
@@ -174,6 +176,7 @@ class _ImportPageState extends State<ImportPage> {
   Widget build(BuildContext context) {
     final d = document;
     final design = d?.design;
+    final hud = design?.hud;
     final clips = design?.timeline.resolve(design.motion) ?? [];
     return Scaffold(
         appBar: AppBar(title: const FittedBox(child: Text('JSONを読み込む'))),
@@ -193,27 +196,39 @@ class _ImportPageState extends State<ImportPage> {
                 style:
                     const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
             Text('${d.mode} ・ ${d.policy}'),
-            LayoutBuilder(
-                builder: (_, box) => Container(
-                    height: 170,
-                    color: colorOf(design.appearance['background']),
-                    alignment: Alignment.center,
-                    child: IgnorePointer(
-                        child: PreviewButton(
-                            settings: design.motion,
-                            timeline: design.timeline,
-                            appearance: design.appearance,
-                            zoom: fitZoom(
-                                Size(box.maxWidth, 160), design.appearance),
-                            effects: false,
-                            onHold: (_) {},
-                            confirm: () {})))),
-            for (final e in events.entries)
-              Builder(builder: (_) {
-                final rows = clips.where((c) => c.event == e.key);
-                return Text(
-                    '${e.value}　有効 ${rows.where((c) => c.enabled).length} / 無効 ${rows.where((c) => !c.enabled).length}');
-              }),
+            if (hud != null) ...[
+              SizedBox(
+                  height: 180,
+                  child: HudPreview(state: HudSimulation(hud), time: 0)),
+              Text(
+                  'HP ${hud.hp["initialHp"]} / ${hud.hp["maxHp"]} ・ 遅延 ${hud.hp["delayMs"]} ms ・ 追従 ${hud.hp["followMs"]} ms'),
+              Text(
+                  '初期得点 ${hud.score["initialScore"]} ・ カウント ${hud.score["countMs"]} ms ・ しきい値 ${hud.score["threshold"]}'),
+              Text(
+                  'イベント区間　有効 ${hud.clips.where((v) => v.spec.enabled).length} / 無効 ${hud.clips.where((v) => !v.spec.enabled).length}')
+            ] else ...[
+              LayoutBuilder(
+                  builder: (_, box) => Container(
+                      height: 170,
+                      color: colorOf(design.appearance['background']),
+                      alignment: Alignment.center,
+                      child: IgnorePointer(
+                          child: PreviewButton(
+                              settings: design.motion,
+                              timeline: design.timeline,
+                              appearance: design.appearance,
+                              zoom: fitZoom(
+                                  Size(box.maxWidth, 160), design.appearance),
+                              effects: false,
+                              onHold: (_) {},
+                              confirm: () {})))),
+              for (final e in events.entries)
+                Builder(builder: (_) {
+                  final rows = clips.where((c) => c.event == e.key);
+                  return Text(
+                      '${e.value}　有効 ${rows.where((c) => c.enabled).length} / 無効 ${rows.where((c) => !c.enabled).length}');
+                }),
+            ],
             const SizedBox(height: 14),
             TextFormField(
                 initialValue: name,

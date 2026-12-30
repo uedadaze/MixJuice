@@ -1,3 +1,4 @@
+import '../hud/settings.dart';
 import 'dart:convert';
 import '../motion/timeline.dart';
 import 'package:characters/characters.dart';
@@ -47,23 +48,78 @@ class Design {
   final ButtonSettings motion;
   final Json appearance;
   final Timeline timeline;
+  final HudSettings? hud;
+  String get kind => hud == null ? 'button' : 'hud';
+  String get kindLabel => hud == null ? '決定ボタン' : 'HP・スコア';
+  const Design.hud([HudSettings value = const HudSettings()])
+      : hud = value,
+        motion = bounce,
+        appearance = defaults,
+        timeline = const Timeline();
   const Design(
       [this.motion = bounce,
       this.appearance = defaults,
-      this.timeline = const Timeline()]);
-  Design change(String key, Object value) =>
-      Design(motion, Map.unmodifiable({...appearance, key: value}), timeline);
-  bool same(Design other) =>
-      motion == other.motion &&
-      mapEquals(appearance, other.appearance) &&
-      (identical(timeline, other.timeline) ||
-          jsonEncode(timeline) == jsonEncode(other.timeline));
-  Json toJson() => {
+      this.timeline = const Timeline()])
+      : hud = null;
+  Design change(String key, Object value) => hud != null
+      ? Design.hud(hud!.change(key, key, value))
+      : Design(motion, Map.unmodifiable({...appearance, key: value}), timeline);
+  bool same(Design other) => hud != null || other.hud != null
+      ? kind == other.kind &&
+          (identical(hud, other.hud) ||
+              jsonEncode(hud) == jsonEncode(other.hud))
+      : motion == other.motion &&
+          mapEquals(appearance, other.appearance) &&
+          (identical(timeline, other.timeline) ||
+              jsonEncode(timeline) == jsonEncode(other.timeline));
+  Json toJson() =>
+      hud?.toJson() ??
+      {
         'motion': {for (final p in Parameter.values) p.name: p.read(motion)},
         'timeline': timeline.toJson(),
         'appearance': appearance
       };
   factory Design.parse(Json j, int version) {
+    if (version == 3) {
+      final data = Map<String, dynamic>.of(j)
+        ..removeWhere((k, _) => [
+              'kind',
+              'id',
+              'name',
+              'createdAt',
+              'updatedAt',
+              'sourceId'
+            ].contains(k));
+      if (j['kind'] == 'hud') return Design.hud(HudSettings.parse(data));
+      requireValid(j['kind'] == 'button' &&
+          data.length == 3 &&
+          data.keys.every(['motion', 'timeline', 'appearance'].contains));
+    }
+    if (version == 3) {
+      final Data motion = j['motion'],
+          appearance = j['appearance'],
+          timeline = j['timeline'];
+      exact(motion, Parameter.values.map((p) => p.name), 'motion');
+      exact(appearance, defaults.keys, 'appearance');
+      exact(timeline, ['mode', 'retrigger', 'clips'], 'timeline');
+      for (final clip in timeline['clips'] as List) {
+        exact(
+            clip,
+            [
+              'id',
+              'event',
+              'target',
+              'startMs',
+              'durationMs',
+              'from',
+              'to',
+              'curve',
+              'enabled',
+              if (clip['target'] == 'flash') 'color'
+            ],
+            'clip');
+      }
+    }
     final Json a = j['appearance'], m = j['motion'];
     for (final key in defaults.keys) {
       final value = a[key];
@@ -96,6 +152,7 @@ class Preset {
         'name': name,
         'createdAt': created.toIso8601String(),
         'updatedAt': updated.toIso8601String(),
+        'kind': design.kind,
         ...design.toJson()
       };
   factory Preset.parse(Json j, int version) {
@@ -115,6 +172,19 @@ final standards = [
         DateTime.utc(2000))
 ];
 
+final hudStandards = [
+  Preset('hud-default', '標準HP', const Design.hud(), DateTime.utc(2000),
+      DateTime.utc(2000)),
+  Preset(
+      'hud-fast',
+      '高速HP',
+      Design.hud(const HudSettings()
+          .change('hp', 'delayMs', 0)
+          .change('score', 'countMs', 0)),
+      DateTime.utc(2000),
+      DateTime.utc(2000))
+];
+
 class Library {
   final List<Preset> items;
   final String? sourceId;
@@ -122,7 +192,8 @@ class Library {
   const Library(
       [this.items = const [], this.sourceId, this.draft = const Design()]);
   Preset? get source => items.where((p) => p.id == sourceId).firstOrNull;
-  bool get dirty => !draft.same(source?.design ?? const Design());
+  bool get dirty => !draft.same(source?.design ??
+      (draft.hud == null ? const Design() : const Design.hud()));
   Library edit(Design d) => Library(items, sourceId, d);
   Library open(Preset? p) => Library(
       items, items.contains(p) ? p?.id : null, p?.design ?? const Design());
@@ -171,13 +242,16 @@ class Library {
   }
 
   Json toJson() => {
-        'schemaVersion': 2,
+        'schemaVersion': 3,
         'presets': items.map((p) => p.toJson()).toList(),
-        'draft': {'sourceId': sourceId, ...draft.toJson()}
+        'draft': {'sourceId': sourceId, 'kind': draft.kind, ...draft.toJson()}
       };
   factory Library.parse(Json j) {
     requireValid(
-        j['schemaVersion'] is int && [1, 2].contains(j['schemaVersion']));
+        j['schemaVersion'] is int && [1, 2, 3].contains(j['schemaVersion']));
+    if (j['schemaVersion'] == 3) {
+      exact(j, ['schemaVersion', 'presets', 'draft'], 'library');
+    }
     final items = <Preset>[];
     final ids = standards.map((p) => p.id).toSet();
     for (final entry in j['presets'] as List) {
@@ -190,7 +264,8 @@ class Library {
     requireValid(d.containsKey('sourceId'));
     final result =
         Library(items, d['sourceId'], Design.parse(d, j['schemaVersion']));
-    requireValid(result.sourceId == null || result.source != null);
+    requireValid(result.sourceId == null ||
+        result.source?.design.kind == result.draft.kind);
     return result;
   }
 }

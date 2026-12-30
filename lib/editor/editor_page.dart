@@ -1,35 +1,122 @@
-// Keep compatibility with Flutter versions before the Material package split.
+import 'dart:async';
+import 'dart:math' as math;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../motion/button_settings.dart';
+import '../presets/design.dart';
+import '../presets/storage.dart';
+import 'appearance.dart';
 import 'preview_button.dart';
+part 'library_panel.dart';
 
 class EditorPage extends StatefulWidget {
-  const EditorPage({super.key});
+  final Storage? storage;
+  final Library initial;
+  const EditorPage({super.key, this.storage, this.initial = const Library()});
   @override
   State<EditorPage> createState() => _EditorPageState();
 }
 
-class _EditorPageState extends State<EditorPage> {
-  ButtonSettings settings = bounce;
-  bool effects = true;
-  int count = 0;
+class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
+  late Library library = widget.initial;
+  ButtonSettings get settings => library.draft.motion;
+  bool effects = true, locked = false, useB = false;
+  int count = 0, tab = 0, comparisonCount = 0;
+  List<Preset>? pair;
+  Json? held;
   final previewKey = GlobalKey<PreviewButtonState>();
   final scroll = ScrollController();
+  Timer? timer;
+  bool pending = false, failed = false;
+  VoidCallback? retry;
+  late String status = widget.storage?.warning ??
+      (widget.storage == null
+          ? '一時編集・保存不可'
+          : library.dirty
+              ? '下書き保存済み'
+              : '');
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
     scroll.dispose();
     super.dispose();
   }
 
-  void reset() {
-    scroll.jumpTo(0);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) flush();
+  }
+
+  void flush() {
+    if (pending && widget.storage?.blocked == false && !failed) commit(library);
+  }
+
+  bool commit(Library next, {VoidCallback? success}) {
+    timer?.cancel();
+    final storage = widget.storage;
+    try {
+      if (storage == null || storage.blocked) throw StateError('blocked');
+      storage.write(next);
+    } catch (_) {
+      setState(() {
+        failed = true;
+        retry = () => commit(next, success: success);
+        status = storage?.warning ?? '保存できません';
+      });
+      return false;
+    }
     setState(() {
-      previewKey.currentState?.cancelInput();
-      effects = true;
-      settings = bounce;
-      count = 0;
+      library = next;
+      pending = false;
+      failed = false;
+      retry = null;
+      status = '下書き保存済み';
+      success?.call();
     });
+    return true;
+  }
+
+  void edit(Design value, bool end) {
+    timer?.cancel();
+    setState(() {
+      library = library.edit(value);
+      pending = true;
+      retry = null;
+      failed = false;
+      status = widget.storage?.blocked == false
+          ? '編集中'
+          : widget.storage?.warning ?? '一時編集・保存不可';
+    });
+    if (widget.storage?.blocked != false) return;
+    if (end) {
+      flush();
+    } else {
+      timer = Timer(const Duration(milliseconds: 400), flush);
+    }
+  }
+
+  void changeMotion(ButtonSettings m, bool end) =>
+      edit(Design(m, library.draft.appearance), end);
+  void cancel() {
+    previewKey.currentState?.cancelInput();
+    held = null;
+  }
+
+  void switchPanel(int value) {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    setState(() => tab = value);
+  }
+
+  void compareChange(VoidCallback action) {
+    cancel();
+    setState(action);
   }
 
   Widget preset(String name, ButtonSettings values) {
@@ -42,7 +129,7 @@ class _EditorPageState extends State<EditorPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 backgroundColor:
                     selected ? const Color(0xffe9e4ff) : Colors.white),
-            onPressed: () => setState(() => settings = values),
+            onPressed: () => changeMotion(values, true),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (selected) const Icon(Icons.check, size: 18),
               Text(name)
@@ -68,91 +155,219 @@ class _EditorPageState extends State<EditorPage> {
               divisions: (p.max - p.min) ~/ p.step,
               semanticFormatterCallback: (v) => '${v.round()}${p.unit}',
               onChanged: (v) =>
-                  setState(() => settings = p.update(settings, v.round()))))
+                  changeMotion(p.update(settings, v.round()), false),
+              onChangeEnd: (_) => flush()))
     ]);
   }
 
+  Widget motionPanel() => Column(children: [
+        Row(children: [
+          const Text('演出',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          Semantics(
+              label: '演出',
+              child: Switch(
+                  value: effects,
+                  onChanged: (v) => setState(() => effects = v))),
+          const Spacer(),
+          if (settings != bounce && settings != subtle) const Text('カスタム')
+        ]),
+        Wrap(
+            spacing: 8,
+            children: [preset('控えめ', subtle), preset('弾む', bounce)]),
+        const Divider(height: 28),
+        for (final p in Parameter.values) parameter(p),
+        const Text('離してから90 msで反発の頂点',
+            style: TextStyle(color: Color(0xff565b70))),
+        TextButton(
+            onPressed: () => changeMotion(bounce, true),
+            child: const Text("動きを戻す"))
+      ]);
+  Widget preview(Size box) {
+    final ab = pair;
+    final selected = ab == null ? library.draft : ab[useB ? 1 : 0].design;
+    final a = held ??
+        (locked && ab != null
+            ? ab.first.design.appearance
+            : selected.appearance);
+    final area = Size(box.width - 8, box.height - 56);
+    final zoom = ab == null
+        ? fitZoom(area, a)
+        : ab.map((v) => fitZoom(area, v.design.appearance)).reduce(math.min);
+    final warning = a['fill'] == a['text'];
+    return ColoredBox(
+        color: colorOf(a['background']),
+        child: Stack(alignment: Alignment.center, children: [
+          PreviewButton(
+              key: previewKey,
+              settings: selected.motion,
+              appearance: a,
+              zoom: zoom,
+              effects: ab != null || effects,
+              onHold: (down) {
+                if (down) {
+                  held = a;
+                } else if (mounted) {
+                  setState(() => held = null);
+                }
+              },
+              confirm: () => setState(() {
+                    if (ab == null) {
+                      count++;
+                    } else {
+                      comparisonCount++;
+                    }
+                  })),
+          Align(
+              alignment: Alignment.bottomCenter,
+              child: ColoredBox(
+                  color: Colors.black54,
+                  child: DefaultTextStyle(
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('決定 ${ab == null ? count : comparisonCount}回'),
+                        if (zoom < 1) Text('  表示 ${(zoom * 100).floor()}%'),
+                      ])))),
+          if (warning)
+            const Align(
+                alignment: Alignment.topCenter,
+                child: ColoredBox(
+                    color: Colors.black87,
+                    child: Text('文字と塗りが同色です',
+                        style: TextStyle(color: Colors.amber, fontSize: 12))))
+        ]));
+  }
+
+  Widget editor() {
+    final comparing = pair != null;
+    return Material(
+        color: Colors.white,
+        child: Column(children: [
+          if (!comparing)
+            Row(children: [
+              for (final (i, label) in ['動き', '外観', '保存一覧'].indexed)
+                Expanded(
+                    child: Semantics(
+                        selected: i == tab,
+                        child: TextButton(
+                            style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                padding: EdgeInsets.zero,
+                                backgroundColor:
+                                    i == tab ? const Color(0xffece7ff) : null),
+                            onPressed: () => switchPanel(i),
+                            child: FittedBox(child: Text(label)))))
+            ]),
+          Expanded(
+              child: SingleChildScrollView(
+                  controller: scroll,
+                  padding: EdgeInsets.fromLTRB(
+                      16, 8, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+                  child: comparing
+                      ? comparison()
+                      : switch (tab) {
+                          0 => motionPanel(),
+                          1 => AppearancePanel(
+                              key: ValueKey(appearanceReset),
+                              data: library.draft.appearance,
+                              change: (k, v, end) =>
+                                  edit(library.draft.change(k, v), end),
+                              reset: () {
+                                appearanceReset++;
+                                edit(Design(settings), true);
+                              }),
+                          _ => libraryPanel()
+                        }))
+        ]));
+  }
+
+  int appearanceReset = 0;
   @override
   Widget build(BuildContext context) {
-    final preview = Stack(alignment: Alignment.center, children: [
-      PreviewButton(
-          key: previewKey,
-          settings: settings,
-          effects: effects,
-          confirm: () => setState(() => count++)),
-      Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('決定 $count回',
-                  style: const TextStyle(color: Colors.white70))))
-    ]);
-    final editor = Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: SingleChildScrollView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const Text('演出',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                Semantics(
-                    label: '演出',
-                    child: Switch(
-                        value: effects,
-                        onChanged: (v) => setState(() => effects = v))),
-                const Spacer(),
-                if (settings != bounce && settings != subtle) const Text('カスタム')
-              ]),
-              Wrap(
-                  spacing: 8,
-                  children: [preset('控えめ', subtle), preset('弾む', bounce)]),
-              const Divider(height: 28),
-              for (final p in Parameter.values) parameter(p),
-              const Text('離してから90 msで反発の頂点',
-                  style: TextStyle(color: Color(0xff565b70)))
-            ])));
+    final ab = pair;
+    final name = library.source?.name ?? '新規';
     return Scaffold(
         backgroundColor: const Color(0xff172036),
+        resizeToAvoidBottomInset: false,
         body: SafeArea(
             child: Column(children: [
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(children: [
-                const Expanded(
-                    child: FittedBox(
-                        alignment: Alignment.centerLeft,
-                        fit: BoxFit.scaleDown,
-                        child: Text('MixJuice',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800)))),
-                TextButton(
-                    onPressed: reset,
-                    style: TextButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(64, 48)),
-                    child: const Text('初期化'))
-              ])),
+          Row(children: [
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(
+                    ab == null ? '$name${library.dirty ? " *" : ""}' : 'A/B 比較',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold))),
+            if (ab == null) ...[
+              if (failed)
+                IconButton(
+                    tooltip: "再試行",
+                    onPressed: retry,
+                    color: Colors.amber,
+                    icon: const Icon(Icons.refresh)),
+              IconButton(
+                  tooltip: '保存',
+                  onPressed: save,
+                  color: Colors.amber,
+                  icon: const Icon(Icons.save_outlined)),
+              TextButton(
+                  onPressed: startComparison,
+                  child:
+                      const Text('比較', style: TextStyle(color: Colors.white))),
+              PopupMenuButton<String>(
+                  iconColor: Colors.white,
+                  onSelected: (s) {
+                    if (s == '初期化') {
+                      open(null);
+                    } else {
+                      save(asNew: true);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                        for (final s in ['名前を付けて保存', '初期化'])
+                          PopupMenuItem(value: s, child: Text(s))
+                      ])
+            ] else
+              TextButton(
+                  onPressed: () => compareChange(() {
+                        pair = null;
+                        locked = false;
+                        switchPanel(tab);
+                      }),
+                  child: const Text('比較を終了',
+                      style: TextStyle(color: Colors.white)))
+          ]),
+          SizedBox(
+              height: 24,
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                      ab != null
+                          ? '比較専用・編集と保存は停止中'
+                          : status.isEmpty
+                              ? 'MixJuice'
+                              : status,
+                      style: TextStyle(
+                          color: failed ? Colors.amber : Colors.white70)))),
           Expanded(child: LayoutBuilder(builder: (context, box) {
-            if (box.maxHeight < 420 && box.maxWidth >= 540) {
+            if (box.maxHeight < 390 && box.maxWidth >= 540) {
               return Row(children: [
-                Expanded(child: preview),
-                Expanded(child: editor)
+                Expanded(child: preview(Size(box.maxWidth / 2, box.maxHeight))),
+                Expanded(child: editor())
               ]);
             }
+            final h = math.min(
+                box.maxHeight * .55, (box.maxHeight * .39).clamp(184.0, 310.0));
             return Column(children: [
               SizedBox(
-                  height: (box.maxHeight * .29).clamp(160.0, 260.0),
-                  child: preview),
-              Expanded(child: editor)
+                  height: h,
+                  width: box.maxWidth,
+                  child: preview(Size(box.maxWidth, h))),
+              Expanded(child: editor())
             ]);
-          }))
+          })),
         ])));
   }
 }

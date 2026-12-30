@@ -3,17 +3,34 @@ import "editor/editor_page.dart";
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-void main() => runApp(const MixJuiceApp());
+import 'package:path_provider/path_provider.dart';
+import 'presets/storage.dart';
+import 'presets/design.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  Storage? storage;
+  Library initial = const Library();
+  try {
+    storage = Storage(await getApplicationSupportDirectory());
+    initial = storage.load();
+  } catch (_) {
+    storage = null;
+  }
+  runApp(MixJuiceApp(storage: storage, initial: initial));
+}
 
 class MixJuiceApp extends StatelessWidget {
-  const MixJuiceApp({super.key});
+  final Storage? storage;
+  final Library initial;
+  const MixJuiceApp({super.key, this.storage, this.initial = const Library()});
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
       title: 'MixJuice',
       debugShowCheckedModeBanner: false,
-      home: EditorPage(),
+      home: EditorPage(storage: storage, initial: initial),
     );
   }
 }

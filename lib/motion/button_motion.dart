@@ -6,7 +6,7 @@ class ButtonMotion {
   static const releaseMs = 90;
   _Phase _phase = _Phase.idle;
   ButtonSettings _settings = bounce;
-  double _start = 1;
+  double _start = 1, _depth = 0;
   Duration _since = Duration.zero;
 
   void press(Duration now, ButtonSettings settings) {
@@ -21,14 +21,16 @@ class ButtonMotion {
   }
 
   void _begin(Duration now, _Phase phase) {
-    _start = sample(now).scale;
+    final current = sample(now);
+    _start = current.scale;
+    _depth = current.depth;
     _since = now;
     _phase = phase;
   }
 
   void reset() => _phase = _Phase.idle;
 
-  ({double scale, bool active}) sample(Duration now) {
+  ({double scale, double depth, bool active}) sample(Duration now) {
     final elapsed = (now - _since).inMicroseconds / 1000;
     final peak = _settings.peakScale / 100;
     ({double scale, bool active}) segment(
@@ -43,7 +45,7 @@ class ButtonMotion {
       );
     }
 
-    return switch (_phase) {
+    final frame = switch (_phase) {
       _Phase.idle => (scale: 1.0, active: false),
       _Phase.press =>
         segment(_start, _settings.pressScale / 100, elapsed, _settings.pressMs),
@@ -55,5 +57,17 @@ class ButtonMotion {
       _Phase.release =>
         segment(peak, 1, elapsed - releaseMs, _settings.settleMs),
     };
+    final depth = switch (_phase) {
+      _Phase.idle => (scale: 0.0, active: false),
+      _Phase.press => segment(_depth, 1, elapsed, _settings.pressMs),
+      _ => segment(_depth, 0, elapsed, releaseMs)
+    };
+    return (
+      scale: frame.scale,
+      depth: depth.scale,
+      active: frame.active || depth.active
+    );
   }
 }
+
+double shadowFactor(double depth, int rest) => 1 - depth * (1 - rest / 100);

@@ -102,7 +102,11 @@ void main() {
     await t.tap(find.text('控えめ'));
     await t.pumpAndSettle();
     final old = await t.startGesture(c);
+    await t.tap(find.byType(PopupMenuButton<String>));
+    await t.pumpAndSettle();
     await t.tap(find.text('初期化'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('破棄'));
     await t.pumpAndSettle();
     await old.up();
     await t.pump();
@@ -139,7 +143,11 @@ void main() {
         await t.tap(button);
         await t.pumpAndSettle();
         count(1);
+        await t.tap(find.byType(PopupMenuButton<String>));
+        await t.pumpAndSettle();
         await t.tap(find.text('初期化'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('破棄'));
         await t.pumpAndSettle();
         count(0);
         expect(t.widget<Switch>(find.byType(Switch)).value, isTrue);

@@ -239,6 +239,28 @@ class _EditorPageState extends State<EditorPage>
               child: const Text("動きを戻す"))
         ]
       ]);
+  String? previewBackground;
+
+  Future<void> chooseBackground() async {
+    final initial = library.draft.appearance['background'] as String;
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      barrierColor: Colors.transparent,
+      builder: (_) => BackgroundPicker(
+        initial: initial,
+        preview: (value) {
+          if (mounted) setState(() => previewBackground = value);
+        },
+      ),
+    );
+    if (!mounted) return;
+    setState(() => previewBackground = null);
+    if (selected != null && selected != initial) {
+      edit(library.draft.change('background', selected), true);
+    }
+  }
+
   Widget preview(Size box) {
     final ab = pair;
     final selected = ab == null ? library.draft : ab[useB ? 1 : 0].design;
@@ -255,7 +277,8 @@ class _EditorPageState extends State<EditorPage>
             .reduce(math.min);
     final warning = a['fill'] == a['text'];
     return ColoredBox(
-        color: colorOf(a['background']),
+        key: const ValueKey('previewBackground'),
+        color: colorOf(previewBackground ?? a['background']),
         child: Stack(alignment: Alignment.center, children: [
           PreviewButton(
               key: previewKey,
@@ -298,6 +321,21 @@ class _EditorPageState extends State<EditorPage>
                         Text('決定 ${ab == null ? count : comparisonCount}回'),
                         if (zoom < 1) Text('  表示 ${(zoom * 100).floor()}%'),
                       ])))),
+          if (ab == null)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: IconButton(
+                tooltip: 'プレビューの背景色',
+                onPressed: chooseBackground,
+                icon: const CircleAvatar(
+                  radius: 17,
+                  backgroundColor: Colors.black54,
+                  child: Icon(Icons.palette_outlined,
+                      color: Colors.white, size: 21),
+                ),
+              ),
+            ),
           if (warning)
             const Align(
                 alignment: Alignment.topCenter,

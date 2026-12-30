@@ -20,6 +20,47 @@ void main() {
     store = Storage(dir);
   });
   tearDown(() => dir.deleteSync(recursive: true));
+  testWidgets(
+      'preview background is temporary until applied and persists independently',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 568);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+        MaterialApp(home: EditorPage(storage: store, initial: example)));
+    Color background() => t
+        .widget<ColoredBox>(find.byKey(const ValueKey('previewBackground')))
+        .color;
+    Future<void> press(Finder f) async {
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    final picker = find.byTooltip('プレビューの背景色');
+    await press(picker);
+    await press(find.byTooltip('#FFFFFF'));
+    expect(background(), Colors.white);
+    expect(store.file.existsSync(), false);
+    await press(find.text('キャンセル'));
+    expect(background(), const Color(0xff172036));
+    await press(picker);
+    await t.enterText(find.byType(TextField), 'bad');
+    await t.pump();
+    expect(
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '適用'))
+            .onPressed,
+        isNull);
+    await t.enterText(find.byType(TextField), 'abcdef');
+    await t.pump();
+    expect(background(), const Color(0xffabcdef));
+    await press(find.text('適用'));
+    final restored = store.load();
+    expect(restored.draft.same(example.draft.change('background', '#ABCDEF')),
+        true);
+    expect(restored.source!.design.appearance['background'], '#172036');
+    expect(find.text('決定 0回'), findsOneWidget);
+  });
   test(
       'shadow independent of scale, hold, release, cancellation and interruption',
       () {

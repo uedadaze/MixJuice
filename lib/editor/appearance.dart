@@ -3,13 +3,24 @@ import 'package:flutter/material.dart';
 import '../presets/design.dart';
 import 'preview_button.dart';
 
+const palette = [
+  '#FFD166',
+  '#EF476F',
+  '#06D6A0',
+  '#118AB2',
+  '#182035',
+  '#172036',
+  '#000000',
+  '#FFFFFF'
+];
+
 const labels = {
   'width': '幅',
   'height': '高さ',
   'radius': '角丸',
   'fill': '塗り',
   'text': '文字',
-  'background': '背景',
+  'background': 'プレビューの背景色',
   'borderWidth': '枠幅',
   'borderColor': '枠色',
   'gloss': '光沢',
@@ -125,16 +136,7 @@ class _ColorFieldState extends State<ColorField> {
               widget.onColor(v);
             },
             itemBuilder: (_) => [
-                  for (final c in [
-                    '#FFD166',
-                    '#EF476F',
-                    '#06D6A0',
-                    '#118AB2',
-                    '#182035',
-                    '#172036',
-                    '#000000',
-                    '#FFFFFF'
-                  ])
+                  for (final c in palette)
                     PopupMenuItem(
                         value: c,
                         child: Row(children: [
@@ -159,4 +161,84 @@ class _ColorFieldState extends State<ColorField> {
                   if (!invalid) widget.onColor(c);
                 }))
       ]));
+}
+
+class BackgroundPicker extends StatefulWidget {
+  final String initial;
+  final ValueChanged<String> preview;
+  const BackgroundPicker(
+      {super.key, required this.initial, required this.preview});
+
+  @override
+  State<BackgroundPicker> createState() => _BackgroundPickerState();
+}
+
+class _BackgroundPickerState extends State<BackgroundPicker> {
+  late final input = TextEditingController(text: widget.initial);
+  late String value = widget.initial;
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  void choose(String color) {
+    setState(() => value = color);
+    if (rgb.hasMatch(color)) widget.preview(color);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final valid = rgb.hasMatch(value);
+    return SafeArea(
+        child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+                16, 16, 16, 12 + MediaQuery.viewInsetsOf(context).bottom),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('プレビューの背景色',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Wrap(children: [
+                for (final color in palette)
+                  IconButton(
+                      tooltip: color,
+                      onPressed: () {
+                        input.text = color;
+                        choose(color);
+                      },
+                      icon: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                              color: colorOf(color),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.black26)),
+                          child: value == color
+                              ? Icon(Icons.check,
+                                  color: colorOf(color).computeLuminance() > .4
+                                      ? Colors.black
+                                      : Colors.white)
+                              : null))
+              ]),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: input,
+                  decoration: InputDecoration(
+                      labelText: 'RGB（6桁）',
+                      border: const OutlineInputBorder(),
+                      errorText: valid ? null : '例 #172036'),
+                  onChanged: (raw) => choose(
+                      '#${raw.toUpperCase().replaceFirst(RegExp(r"^#"), "")}')),
+              const SizedBox(height: 8),
+              Wrap(spacing: 12, children: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('キャンセル')),
+                FilledButton(
+                    onPressed:
+                        valid ? () => Navigator.pop(context, value) : null,
+                    child: const Text('適用'))
+              ])
+            ])));
+  }
 }

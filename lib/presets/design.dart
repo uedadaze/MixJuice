@@ -1,3 +1,5 @@
+import 'dart:convert';
+import '../motion/timeline.dart';
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 import '../motion/button_settings.dart';
@@ -44,16 +46,24 @@ void requireValid(bool ok) {
 class Design {
   final ButtonSettings motion;
   final Json appearance;
-  const Design([this.motion = bounce, this.appearance = defaults]);
+  final Timeline timeline;
+  const Design(
+      [this.motion = bounce,
+      this.appearance = defaults,
+      this.timeline = const Timeline()]);
   Design change(String key, Object value) =>
-      Design(motion, Map.unmodifiable({...appearance, key: value}));
+      Design(motion, Map.unmodifiable({...appearance, key: value}), timeline);
   bool same(Design other) =>
-      motion == other.motion && mapEquals(appearance, other.appearance);
+      motion == other.motion &&
+      mapEquals(appearance, other.appearance) &&
+      (identical(timeline, other.timeline) ||
+          jsonEncode(timeline) == jsonEncode(other.timeline));
   Json toJson() => {
         'motion': {for (final p in Parameter.values) p.name: p.read(motion)},
+        'timeline': timeline.toJson(),
         'appearance': appearance
       };
-  factory Design.parse(Json j) {
+  factory Design.parse(Json j, int version) {
     final Json a = j['appearance'], m = j['motion'];
     for (final key in defaults.keys) {
       final value = a[key];
@@ -71,7 +81,8 @@ class Design {
           v is int && v >= p.min && v <= p.max && (v - p.min) % p.step == 0);
       motion = p.update(motion, v);
     }
-    return Design(motion, Map.unmodifiable(a));
+    return Design(motion, Map.unmodifiable(a),
+        version == 1 ? const Timeline() : Timeline.parse(j["timeline"]));
   }
 }
 
@@ -87,8 +98,8 @@ class Preset {
         'updatedAt': updated.toIso8601String(),
         ...design.toJson()
       };
-  factory Preset.parse(Json j) {
-    final p = Preset(j['id'], j['name'], Design.parse(j),
+  factory Preset.parse(Json j, int version) {
+    final p = Preset(j['id'], j['name'], Design.parse(j, version),
         DateTime.parse(j['createdAt']), DateTime.parse(j['updatedAt']));
     requireValid(p.id.trim().isNotEmpty &&
         p.created.isUtc &&
@@ -153,23 +164,25 @@ class Library {
   }
 
   Json toJson() => {
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'presets': items.map((p) => p.toJson()).toList(),
         'draft': {'sourceId': sourceId, ...draft.toJson()}
       };
   factory Library.parse(Json j) {
-    requireValid(j['schemaVersion'] is int && j['schemaVersion'] == 1);
+    requireValid(
+        j['schemaVersion'] is int && [1, 2].contains(j['schemaVersion']));
     final items = <Preset>[];
     final ids = standards.map((p) => p.id).toSet();
     for (final entry in j['presets'] as List) {
-      final p = Preset.parse(entry);
+      final p = Preset.parse(entry, j['schemaVersion']);
       requireValid(ids.add(p.id) && Library(items).error(p.name) == null);
       items.add(p);
     }
     items.sort((a, b) => b.updated.compareTo(a.updated));
     final Json d = j['draft'];
     requireValid(d.containsKey('sourceId'));
-    final result = Library(items, d['sourceId'], Design.parse(d));
+    final result =
+        Library(items, d['sourceId'], Design.parse(d, j['schemaVersion']));
     requireValid(result.sourceId == null || result.source != null);
     return result;
   }

@@ -9,18 +9,35 @@ class Storage {
   String? warning;
   bool blocked = false;
 
-  Library read(File f) {
+  Library read(File f, {bool archive = false}) {
     final Json j = jsonDecode(utf8.decode(f.readAsBytesSync()));
-    if (j['schemaVersion'] is int && j['schemaVersion'] > 1) {
+    if (j['schemaVersion'] is int && j['schemaVersion'] > 2) {
       throw UnsupportedError('schemaVersion');
     }
-    return Library.parse(j);
+    final value = Library.parse(j);
+    if (archive && j["schemaVersion"] == 1) protectLegacy(f);
+    return value;
+  }
+
+  File get legacy => File('${file.path}.v1');
+  void protectLegacy(File source) {
+    if (legacy.existsSync()) {
+      if (legacy.readAsStringSync() != source.readAsStringSync()) {
+        throw StateError('v1 backup differs');
+      }
+      return;
+    }
+    final staged = source.copySync('${legacy.path}.tmp');
+    read(staged);
+    staged.renameSync(legacy.path);
   }
 
   Library load() {
     try {
       if (file.existsSync()) return read(file);
-      if (!backup.existsSync() && !File('${file.path}.blocked').existsSync()) {
+      if (!backup.existsSync() &&
+          !legacy.existsSync() &&
+          !File('${file.path}.blocked').existsSync()) {
         return const Library();
       }
     } on UnsupportedError {
@@ -43,7 +60,15 @@ class Storage {
       }
     }
     try {
-      final restored = read(backup);
+      late Library restored;
+      try {
+        restored = read(backup, archive: true);
+      } on UnsupportedError {
+        rethrow;
+      } catch (_) {
+        restored = read(legacy);
+      }
+
       write(restored);
       warning = 'バックアップから復元しました';
       return restored;
@@ -61,7 +86,7 @@ class Storage {
     temp.writeAsStringSync(jsonEncode(value.toJson()), flush: true);
     read(temp);
     if (file.existsSync()) {
-      read(file);
+      read(file, archive: true);
       final copy = file.copySync('${backup.path}.tmp');
       read(copy);
       copy.renameSync(backup.path);

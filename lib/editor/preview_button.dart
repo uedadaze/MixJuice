@@ -1,3 +1,4 @@
+import '../motion/timeline.dart';
 import 'dart:math' as math;
 import '../presets/design.dart';
 import 'package:clock/clock.dart';
@@ -12,12 +13,18 @@ class PreviewButton extends StatefulWidget {
   const PreviewButton(
       {super.key,
       required this.settings,
+      required this.timeline,
+      this.review,
+      this.outline = false,
       required this.appearance,
       required this.zoom,
       required this.onHold,
       required this.effects,
       required this.confirm});
   final ButtonSettings settings;
+  final Timeline timeline;
+  final Data? review;
+  final bool outline;
   final bool effects;
   final Json appearance;
   final double zoom;
@@ -29,17 +36,20 @@ class PreviewButton extends StatefulWidget {
 
 class PreviewButtonState extends State<PreviewButton>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  double depth = 0;
+  Data? live;
+  Data get frame => widget.effects
+      ? (widget.review ?? live ?? idle(widget.appearance['fill']))
+      : idle(widget.appearance['fill']);
+
   Size get size => Size(
       math.max(48.0, widget.appearance['width'] * widget.zoom),
       math.max(48.0, widget.appearance['height'] * widget.zoom));
   final time = clock.stopwatch()..start();
-  final motion = ButtonMotion();
+  final motion = LiveMotion();
   late final Ticker ticker = createTicker((_) {
     setState(() => evaluate(time.elapsed));
   });
   int? pointer;
-  double scale = 1;
 
   @override
   void initState() {
@@ -64,8 +74,7 @@ class PreviewButtonState extends State<PreviewButton>
   void stop() {
     motion.reset();
     ticker.stop();
-    scale = 1;
-    depth = 0;
+    live = null;
   }
 
   @override
@@ -83,32 +92,35 @@ class PreviewButtonState extends State<PreviewButton>
   }
 
   void evaluate(Duration now) {
-    final frame = motion.sample(now);
-    scale = frame.scale;
-    depth = frame.depth;
-    if (!frame.active) {
+    live = motion.sample(now);
+    if (!motion.active(now)) {
+      if (!motion.pressed) live = null;
       ticker.stop();
     } else if (!ticker.isActive) {
       ticker.start();
     }
   }
 
-  void down(int id) {
+  void down(int id, [Duration? stamp]) {
     if (pointer != null) return;
+    final now = stamp ?? time.elapsed;
+    if (widget.effects &&
+        !motion.down(
+            now, widget.timeline, widget.settings, widget.appearance['fill'])) {
+      return;
+    }
     pointer = id;
     widget.onHold(true);
     if (widget.effects) {
-      final now = time.elapsed;
-      motion.press(now, widget.settings);
       setState(() => evaluate(now));
     }
   }
 
-  void up(int id, bool inside) {
+  void up(int id, bool inside, [Duration? stamp]) {
     if (pointer != id) return;
     pointer = null;
-    final now = time.elapsed;
-    motion.release(now, inside: inside);
+    final now = stamp ?? time.elapsed;
+    motion.up(now, inside);
     setState(() => evaluate(now));
     widget.onHold(false);
     if (inside) widget.confirm();
@@ -121,33 +133,45 @@ class PreviewButtonState extends State<PreviewButton>
       excludeSemantics: true,
       onTap: () {
         if (pointer != null) return;
-        down(-1);
-        up(-1, true);
+        final now = time.elapsed;
+        down(-1, now);
+        up(-1, true, now);
       },
       child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) => down(e.pointer),
           onPointerUp: (e) => up(e.pointer, size.contains(e.localPosition)),
           onPointerCancel: (e) => up(e.pointer, false),
-          child: SizedBox.fromSize(
-              size: size,
+          child: Container(
+              width: size.width,
+              height: size.height,
+              foregroundDecoration: widget.outline
+                  ? BoxDecoration(border: Border.all(color: Colors.cyanAccent))
+                  : null,
               child: Center(
-                  child: Transform.scale(
-                      scale: scale,
+                  child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.identity()
+                        ..setTranslationRaw(frame['x'] * widget.zoom,
+                            frame['y'] * widget.zoom, 0)
+                        ..rotateZ(frame['rotation'] * math.pi / 180)
+                        ..multiply(Matrix4.diagonal3Values(
+                            frame['scaleX'] / 100, frame['scaleY'] / 100, 1)),
                       transformHitTests: false,
-                      child: face())))));
+                      child: Opacity(
+                          opacity: frame['opacity'] / 100, child: face()))))));
   Widget face() {
     final a = widget.appearance;
     final z = widget.zoom;
     double n(String key) => a[key] * z;
     final radius =
         BorderRadius.circular(math.min(n('radius'), n('height') / 2));
-    final factor = shadowFactor(depth, a['shadowRestPercent']);
+    final factor = shadowFactor(frame['depth'] / 100, a['shadowRestPercent']);
     return Container(
         width: n('width'),
         height: n('height'),
         decoration: BoxDecoration(
-            color: colorOf(a['fill']),
+            color: colorOf(frame['fill']),
             borderRadius: radius,
             boxShadow: [
               if (a['shadow'])
@@ -187,7 +211,11 @@ class PreviewButtonState extends State<PreviewButton>
                       style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 20 * z,
-                          color: colorOf(a['text']))))
+                          color: colorOf(a['text'])))),
+              if (frame['flash'] > 0)
+                ColoredBox(
+                    color: colorOf(frame['color'])
+                        .withAlpha((frame['flash'] * 2.55).round()))
             ])));
   }
 }
@@ -195,12 +223,34 @@ class PreviewButtonState extends State<PreviewButton>
 Color colorOf(String hex) =>
     Color(0xff000000 | int.parse(hex.substring(1), radix: 16));
 
-double fitZoom(Size box, Json a) {
+double fitZoom(Size box, Json a, [Timeline timeline = const Timeline()]) {
   final blur = a['shadow'] ? a['shadowBlur'] * 1.8 : 0.0;
   double extent(String dim, String offset) =>
       1.3 * (a[dim] + 2 * (blur + (a['shadow'] ? a[offset].abs() : 0)));
-  return math.min(
-      1.0,
-      math.min(box.width / extent('width', 'shadowX'),
-          box.height / extent('height', 'shadowY')));
+  double w = extent('width', 'shadowX'), h = extent('height', 'shadowY');
+  final clips = timeline.custom?.where((c) => c.enabled);
+  if (clips != null) {
+    double bound(String key, double start) {
+      var limit = start;
+      for (final c in clips.where((c) => c.channels.contains(key))) {
+        for (final v in [c.from, c.to]) {
+          if (v is num) limit = math.max(limit, v.abs().toDouble());
+        }
+      }
+      return limit *
+          (clips.any(
+                  (c) => c.channels.contains(key) && c.curve == 'easeOutBack')
+              ? 1.25
+              : 1);
+    }
+
+    w *= bound('scaleX', 100) / 130;
+    h *= bound('scaleY', 100) / 130;
+    if (bound('rotation', 0) > 0) {
+      w = h = math.sqrt(w * w + h * h);
+    }
+    w += 2 * bound('x', 0);
+    h += 2 * bound('y', 0);
+  }
+  return math.min(1.0, math.min(box.width / w, box.height / h));
 }

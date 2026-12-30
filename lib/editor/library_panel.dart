@@ -57,6 +57,7 @@ extension _LibraryPanel on _EditorPageState {
     final next = library.open(current);
     void apply() {
       cancel();
+      studio.clear();
       appearanceReset++;
       switchPanel(0);
       if (item == null) {

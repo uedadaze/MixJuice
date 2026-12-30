@@ -57,7 +57,13 @@ void main() {
     expect(store.file.existsSync(), isFalse);
     store.write(example);
     final l = store.load();
-    expect(l.toJson(), jsonDecode(json));
+    final migrated = l.toJson();
+    expect(migrated.remove('schemaVersion'), 2);
+    for (final entry in [...migrated['presets'], migrated['draft']]) {
+      expect(entry.remove('timeline'),
+          {'mode': 'simple', 'retrigger': 'restart', 'clips': []});
+    }
+    expect({...migrated, 'schemaVersion': 1}, jsonDecode(json));
     expect(l.dirty, isTrue);
     expect(l.open(standards.first).sourceId, isNull);
     expect(() => l.save('x', l.draft, replace: standards.first),
@@ -87,11 +93,11 @@ void main() {
     final Json j = jsonDecode(json);
     j['presets'][0]['id'] = '1';
     expect(() => Library.parse(j), throwsFormatException);
-    store.file.writeAsStringSync('{"schemaVersion":2}');
+    store.file.writeAsStringSync('{"schemaVersion":3}');
     store.load();
     expect(store.blocked, isTrue);
     expect(() => store.write(example), throwsStateError);
-    expect(store.file.readAsStringSync(), '{"schemaVersion":2}');
+    expect(store.file.readAsStringSync(), '{"schemaVersion":3}');
   });
   test('failed write preserves previous file, corruption restores backup', () {
     store.write(example);

@@ -128,10 +128,17 @@ class Library {
       items, items.contains(p) ? p?.id : null, p?.design ?? const Design());
   Library remove(Preset p) => Library(items.where((v) => v.id != p.id).toList(),
       sourceId == p.id ? null : sourceId, draft);
-  String? error(String raw, [String? except]) {
+  static String? nameError(String raw) {
     final name = raw.trim();
     if (raw.contains(RegExp(r'[\r\n]'))) return '改行は使えません';
     if (name.isEmpty || name.characters.length > 32) return '1〜32文字で入力してください';
+    return null;
+  }
+
+  String? error(String raw, [String? except]) {
+    final invalid = nameError(raw);
+    if (invalid != null) return invalid;
+    final name = raw.trim();
     if ([...standards, ...items].any((p) => p.id != except && p.name == name)) {
       return '同じ名前が存在します';
     }

@@ -143,12 +143,15 @@ class _ColorFieldState extends State<ColorField> {
                         ]))
                 ]),
         Expanded(
-            child: TextField(
+            child: TextFormField(
                 controller: input,
+                validator: (_) =>
+                    invalid ? '${widget.title}をRGB 6桁で入力してください' : null,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 decoration: InputDecoration(
-                    labelText: widget.title,
-                    border: const OutlineInputBorder(),
-                    errorText: invalid ? 'RGB 6桁で入力' : null),
+                  labelText: widget.title,
+                  border: const OutlineInputBorder(),
+                ),
                 onChanged: (raw) {
                   final c =
                       '#${raw.toUpperCase().replaceFirst(RegExp(r"^#"), "")}';

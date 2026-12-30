@@ -7,15 +7,23 @@ import '../presets/design.dart';
 import '../presets/storage.dart';
 import 'package:flutter/scheduler.dart';
 import '../motion/timeline.dart';
+import '../export/button_codec.dart';
+import '../export/document_io.dart';
+import '../export/exchange_pages.dart';
 import 'appearance.dart';
 import 'preview_button.dart';
 part 'library_panel.dart';
 part 'timeline_panel.dart';
 
 class EditorPage extends StatefulWidget {
+  final DocumentIO io;
   final Storage? storage;
   final Library initial;
-  const EditorPage({super.key, this.storage, this.initial = const Library()});
+  const EditorPage(
+      {super.key,
+      this.io = const DocumentIO(),
+      this.storage,
+      this.initial = const Library()});
   @override
   State<EditorPage> createState() => _EditorPageState();
 }
@@ -329,23 +337,26 @@ class _EditorPageState extends State<EditorPage>
                       ? comparison()
                       : switch (tab) {
                           0 => motionPanel(),
-                          1 => AppearancePanel(
-                              key: ValueKey(appearanceReset),
-                              data: library.draft.appearance,
-                              change: (k, v, end) =>
-                                  edit(library.draft.change(k, v), end),
-                              reset: () {
-                                appearanceReset++;
-                                edit(
-                                    Design(settings, defaults,
-                                        library.draft.timeline),
-                                    true);
-                              }),
+                          1 => Form(
+                              key: colorForm,
+                              child: AppearancePanel(
+                                  key: ValueKey(appearanceReset),
+                                  data: library.draft.appearance,
+                                  change: (k, v, end) =>
+                                      edit(library.draft.change(k, v), end),
+                                  reset: () {
+                                    appearanceReset++;
+                                    edit(
+                                        Design(settings, defaults,
+                                            library.draft.timeline),
+                                        true);
+                                  })),
                           _ => libraryPanel()
                         }))
         ]));
   }
 
+  final colorForm = GlobalKey<FormState>();
   int appearanceReset = 0;
   @override
   Widget build(BuildContext context) {
@@ -392,14 +403,16 @@ class _EditorPageState extends State<EditorPage>
               PopupMenuButton<String>(
                   iconColor: Colors.white,
                   onSelected: (s) {
-                    if (s == '初期化') {
+                    if (s == '出力') {
+                      exportButton();
+                    } else if (s == '初期化') {
                       open(null);
                     } else {
                       save(asNew: true);
                     }
                   },
                   itemBuilder: (_) => [
-                        for (final s in ['名前を付けて保存', '初期化'])
+                        for (final s in ['出力', '名前を付けて保存', '初期化'])
                           PopupMenuItem(value: s, child: Text(s))
                       ])
             ] else

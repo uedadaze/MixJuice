@@ -75,7 +75,78 @@ extension _LibraryPanel on _EditorPageState {
     }
   }
 
+  void exportButton([Preset? saved]) {
+    if (saved == null) {
+      final bad = colorForm.currentState?.validateGranularly();
+      if (bad != null && bad.isNotEmpty) {
+        Scrollable.ensureVisible(bad.first.context, alignment: .5);
+        return;
+      }
+    }
+    final name = saved?.name ?? library.source?.name ?? '無題のボタン';
+    final snapshot = saved?.design ?? library.draft;
+    final doc = ButtonDocument(name, Design.parse(snapshot.toJson(), 2));
+    final source = saved != null
+        ? (standards.contains(saved) ? '標準見本' : '保存版')
+        : (library.dirty
+            ? '編集中・保存版と差あり'
+            : library.source == null
+                ? '編集中・新規'
+                : '編集中・保存版と一致');
+    halt();
+    refresh();
+    Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) =>
+                ExportPage(document: doc, source: source, io: widget.io)));
+  }
+
+  Future<void> importButton() async {
+    final name = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ImportPage(
+                io: widget.io,
+                library: library,
+                add: (name, design) {
+                  final error = library.error(name);
+                  if (error != null) return error;
+                  final next = library.save(name, design, select: false);
+                  final store = widget.storage;
+                  if (store == null || store.blocked) return '保存先を復旧してください';
+                  try {
+                    store.write(next);
+                  } catch (_) {
+                    return '保存に失敗しました。追加を押して再試行できます';
+                  }
+                  timer?.cancel();
+                  refresh(() {
+                    library = next;
+                    pending = false;
+                    failed = false;
+                    retry = null;
+                    status = '下書き保存済み';
+                  });
+                  return null;
+                })));
+    if (!mounted || name == null) return;
+    final added = library.items.first;
+    scroll.jumpTo(0);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('「$name」を追加しました'),
+        action: SnackBarAction(
+            label: '開く',
+            onPressed: () {
+              if (library.items.contains(added)) open(added);
+            })));
+  }
+
   Future<void> manage(Preset p, String action) async {
+    if (action == 'この案を出力') {
+      exportButton(p);
+      return;
+    }
     if (action == '削除') {
       if (await ask('「${p.name}」を削除しますか？', ['削除']) == '削除' && mounted) {
         commit(library.remove(p));
@@ -101,19 +172,25 @@ extension _LibraryPanel on _EditorPageState {
         subtitle: Text(
             '反発 ${d.motion.peakScale}%${custom ? "\n${p.updated.toLocal().toString().substring(0, 16)}" : ""}'),
         onTap: () => open(p),
-        trailing: custom
-            ? PopupMenuButton<String>(
-                tooltip: '${p.name}の操作',
-                onSelected: (v) => manage(p, v),
-                itemBuilder: (_) => [
-                      for (final v in ['複製', '改名', '削除'])
-                        PopupMenuItem(value: v, child: Text(v))
-                    ])
-            : null);
+        trailing: PopupMenuButton<String>(
+            tooltip: '${p.name}の操作',
+            onSelected: (v) => manage(p, v),
+            itemBuilder: (_) => [
+                  for (final v in [
+                    'この案を出力',
+                    if (custom) ...['複製', '改名', '削除']
+                  ])
+                    PopupMenuItem(value: v, child: Text(v))
+                ]));
   }
 
   Widget libraryPanel() =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        OutlinedButton.icon(
+            icon: const Icon(Icons.file_open_outlined),
+            onPressed: widget.storage?.blocked == false ? importButton : null,
+            label: const Text('JSONを読み込む')),
+        if (widget.storage?.blocked != false) const Text('保存先の復旧後に追加できます'),
         const Text('自作', style: TextStyle(fontWeight: FontWeight.bold)),
         if (library.items.isEmpty) const Text('上部の保存ボタンから追加できます'),
         for (final p in library.items) entry(p, true),

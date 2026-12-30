@@ -124,6 +124,22 @@ class _ExportPageState extends State<ExportPage> {
     ]);
   }
 
+  Widget scrollablePreview(BuildContext context) {
+    final view = SingleChildScrollView(
+        key: ValueKey(tab),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: preview());
+    // MaterialScrollBehavior already binds a scrollbar to desktop scroll views.
+    return switch (ScrollConfiguration.of(context).getPlatform(context)) {
+      TargetPlatform.macOS ||
+      TargetPlatform.windows ||
+      TargetPlatform.linux =>
+        view,
+      _ => Scrollbar(child: view),
+    };
+  }
+
   bool busy = false;
   String message = '';
   Future<void> send(bool save) async {
@@ -194,14 +210,7 @@ class _ExportPageState extends State<ExportPage> {
                       ],
                       Expanded(
                           key: const ValueKey('export-body'),
-                          child: Scrollbar(
-                              child: SingleChildScrollView(
-                                  key: ValueKey(tab),
-                                  keyboardDismissBehavior:
-                                      ScrollViewKeyboardDismissBehavior.onDrag,
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 12),
-                                  child: preview()))),
+                          child: scrollablePreview(context)),
                       if (message.isNotEmpty)
                         Text(message, textAlign: TextAlign.center),
                       Row(children: [

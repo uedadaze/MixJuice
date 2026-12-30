@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mix_juice/editor/editor_page.dart';
 import 'package:mix_juice/export/button_codec.dart';
 import 'package:mix_juice/export/document_io.dart';
+import 'package:mix_juice/export/exchange_pages.dart';
 import 'package:mix_juice/presets/design.dart';
 import 'package:mix_juice/presets/storage.dart';
 
@@ -76,6 +77,32 @@ void main() {
     await tap(t, find.text('保存一覧'));
     await tap(t, find.text('JSONを読み込む'));
   }
+
+  testWidgets('macOS export scrollbar follows the active preview', (t) async {
+    for (final design in [const Design(), const Design.hud()]) {
+      await t.pumpWidget(MaterialApp(
+          key: UniqueKey(),
+          theme: ThemeData(platform: TargetPlatform.macOS),
+          home: ExportPage(
+              document: ButtonDocument('テスト', design),
+              source: '標準見本',
+              io: io)));
+      for (final tab in ['レシピ', 'JSON', 'Unity C#']) {
+        await tap(t, find.text(tab));
+        final body = find.byKey(const ValueKey('export-body'));
+        final scroll = find
+            .descendant(of: body, matching: find.byType(SingleChildScrollView))
+            .first;
+        await t.drag(scroll, const Offset(0, -180));
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        final state = t.state<ScrollableState>(find
+            .descendant(of: scroll, matching: find.byType(Scrollable))
+            .first);
+        expect(state.position.pixels, greaterThan(0));
+      }
+    }
+  });
 
   testWidgets('invalid color anchors the field and prevents output', (t) async {
     await start(t);
